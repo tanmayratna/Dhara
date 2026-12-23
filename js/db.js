@@ -132,6 +132,22 @@ export const classification = (code, num) =>
   q("SELECT sub, clause, offence, punishment, cognizable, bailable, court FROM schedule WHERE code=? AND num=? ORDER BY ord", [code, num])
     .map(r => ({ sub: r[0], clause: r[1], offence: r[2], punishment: r[3], cognizable: r[4] === "Cognizable", bailable: r[5] === "Bailable", court: r[6] }));
 
+// ---------------- plain-language layer (website only) ----------------
+
+/** Plain-language explanation of a section, if one is written: {meaning, example, points, punish} */
+export function simple(code, num) {
+  const r = q("SELECT meaning, example, points, punish FROM simple WHERE code=? AND num=?", [code, num])[0];
+  return r ? { meaning: r[0], example: r[1], points: JSON.parse(r[2] || "[]"), punish: r[3] } : null;
+}
+
+let gloss = null;
+/** Glossary terms, longest phrase first so "anticipatory bail" wins over "bail". */
+export function glossary() {
+  if (!gloss) gloss = q("SELECT term, also, meaning FROM glossary ORDER BY term COLLATE NOCASE")
+    .map(r => ({ term: r[0], also: JSON.parse(r[1] || "[]"), meaning: r[2] }));
+  return gloss;
+}
+
 // ---------------- old <-> new links ----------------
 
 /** What became of an old section: {kind:'replaced', targets, official} | {kind:'none', official} | {kind:'unknown'} */

@@ -14,6 +14,8 @@ const store = {
 let saved = store.get("saved", []);      // [{code,num,sub,t}]
 let recent = store.get("recent", []);    // [{code,num,t}]
 let lang = store.get("lang", "en");      // en | hi | both
+let simpleOpen = store.get("simple", true); // "In simple words" card open
+let glossOn = store.get("gloss", true);     // tap-to-explain legal words
 let query = "";
 let lastList = "home";
 let lastWords = [];
@@ -42,7 +44,7 @@ function route(h = location.hash.slice(1)) {
   if ((m = /^cmp-([a-z]+)-(\w+?)-([a-z]+)-(\w+?)(?:-(\d+))?$/.exec(h))) return { v: "cmp", old: { code: m[1].toUpperCase(), num: m[2].toUpperCase() }, nw: { code: m[3].toUpperCase(), num: m[4].toUpperCase(), sub: m[5] || null } };
   if ((m = /^act-([a-z]+)$/.exec(h)) && CODES[m[1].toUpperCase()]) return { v: "act", code: m[1].toUpperCase() };
   if ((m = /^ch-([a-z]+)-([a-z]+)$/.exec(h)) && CODES[m[1].toUpperCase()]) return { v: "ch", code: m[1].toUpperCase(), ch: m[2].toUpperCase() };
-  if (["browse", "saved", "results", "recent", "about"].includes(h)) return { v: h };
+  if (["browse", "saved", "results", "recent", "about", "glossary"].includes(h)) return { v: h };
   return { v: "home" };
 }
 
@@ -95,7 +97,13 @@ function viewResults() {
     ${groups.map(g => `<h2 class="lbl">${esc(g.title)}</h2><div class="cards">${g.rows.map(card).join("")}</div>`).join("")}`;
 }
 
-function viewBrowse() { return `<h1 class="t">Browse</h1>${actTiles()}`; }
+function viewBrowse() { return `<h1 class="t">Browse</h1>${actTiles()}<a class="act gl-link" href="#glossary"><span class="tile">Aa</span><span><span class="h">Legal words in plain English</span><span class="cap">${D.glossary().length} terms like cognizable, bail, charge-sheet</span></span></a>`; }
+
+function viewGlossary() {
+  const g = D.glossary();
+  return `<h1 class="t">Legal words</h1><p class="meta">Plain meanings of words used in the acts. Simplified: where an act defines a word, that definition is the law.</p>
+    <dl class="gloss">${g.map(x => `<div id="g-${esc(x.term.toLowerCase().replace(/\W+/g, "-"))}"><dt>${esc(x.term)}</dt><dd>${esc(x.meaning)}</dd></div>`).join("")}</dl>`;
+}
 
 function viewRecent() {
   const rows = recent.map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
@@ -175,6 +183,82 @@ function fateBanner(sec) {
   return sec.repealed ? "" : `<div class="fate quiet"><p>No ${esc(now.label)} match found in the bundled table. Check the official comparison table.</p></div>`;
 }
 
+// ---------------- plain language (website only) ----------------
+function plainFacts(r, code) {
+  if (!r) return [];
+  const out = [];
+  out.push(r.bailable ? ["y", "Bail is a right. Police or the court must release the person on bail."]
+    : ["n", "Bail is not a right. The court decides whether to give bail."]);
+  out.push(r.cognizable ? ["", "Police can register an FIR and arrest without a warrant."]
+    : ["", "Police cannot arrest without a warrant, and need a magistrate's order to investigate."]);
+  const c = r.court || "", ses = /session/i.test(c), mag = /magistrate/i.test(c);
+  if (ses && !mag) out.push(["", "Tried by the Sessions Court, the main criminal court of the district."]);
+  else if (mag && !ses) out.push(["", "Tried by a Magistrate's court."]);
+  if (code === "IPC") out.push(["", "From the CrPC schedule, for offences before 1 July 2024."]);
+  return out;
+}
+
+function simpleCard(sec, rows, sub) {
+  const c = CODES[sec.code];
+  let s = D.simple(sec.code, sec.num), from = null;
+  if (!s && !c.isNew) {
+    const f = D.fate(sec.code, sec.num);
+    if (f.kind === "replaced") for (const n of [...new Set(f.targets.map(t => t.num))]) {
+      const x = D.simple(c.cp, n); if (x) { s = x; from = { code: c.cp, num: n }; break; }
+    }
+  }
+  const row = rows.find(r => r.sub === sub) || rows[0];
+  const facts = plainFacts(row, sec.code);
+  if (!s && !facts.length) return "";
+  const lbl = row && rows.length > 1 ? ` <span class="for">for ${esc(sec.num + (row.sub ? `(${row.sub})` : "") + (row.clause ? `(${row.clause})` : ""))}</span>` : "";
+  return `<details class="simple"${simpleOpen ? " open" : ""}>
+    <summary><span class="st">In simple words</span><span class="sl">Simplified · not the law</span></summary>
+    <div class="sb">
+      ${from ? `<p class="from">Explained from <a href="${href.sec(from)}">${esc(CODES[from.code].label)} ${esc(from.num)}</a>, which replaced this section. ${from.code === "BNS" ? "Wording and punishment may differ." : "Wording may differ."}</p>` : ""}
+      ${s ? `<p class="mean">${esc(s.meaning)}</p>` : ""}
+      ${s?.example ? `<p class="ex"><b>Example</b> ${esc(s.example)}</p>` : ""}
+      ${s?.points?.length ? `<ul class="pts">${s.points.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+      ${s?.punish && !from ? `<p class="pn"><b>Punishment</b> ${esc(s.punish)}</p>` : ""}
+      ${facts.length ? `<div class="pf"><p class="k">What it means in practice${lbl}</p><ul>${facts.map(([k, t]) => `<li class="b${k}">${esc(t)}</li>`).join("")}</ul></div>` : ""}
+      <p class="sn">Read the official text below before relying on this. <a href="#glossary">Legal words</a></p>
+    </div>
+  </details>`;
+}
+
+// Wrap the first use of each glossary word in the English text, so a tap explains it.
+let glossRe = null, glossIdx = null;
+function glossify(html) {
+  if (!glossOn) return html;
+  if (!glossRe) {
+    const g = D.glossary(); glossIdx = new Map();
+    const forms = [];
+    g.forEach((x, i) => [x.term, ...x.also].forEach(f => { forms.push(f); glossIdx.set(f.toLowerCase(), i); }));
+    forms.sort((a, b) => b.length - a.length);
+    glossRe = new RegExp(`\\b(${forms.map(f => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[ -]/g, "[ -]")).join("|")})\\b`, "gi");
+  }
+  const used = new Set();
+  return html.split(/(<[^>]+>)/).map(part => {
+    if (part.startsWith("<")) return part;
+    return part.replace(glossRe, (m, _g, off, str) => {
+      if (/^charge$/i.test(m) && /\bin $/i.test(str.slice(Math.max(0, off - 3), off))) return m; // "in charge of" is not a charge
+      const i = glossIdx.get(m.toLowerCase()) ?? glossIdx.get(m.toLowerCase().replace(/[ -]/g, " ")) ?? glossIdx.get(m.toLowerCase().replace(/ /g, "-"));
+      if (i == null || used.has(i)) return m;
+      if (m === "fir" || m === "Fir") return m; // FIR only in capitals
+      used.add(i);
+      return `<button type="button" class="gl" data-gl="${i}">${m}</button>`;
+    });
+  }).join("");
+}
+
+function glossSheet(i) {
+  const x = D.glossary()[i]; if (!x) return;
+  sheet.innerHTML = `<div class="sh-in"><p class="k">Legal word · simplified</p><h2 id="sheetT">${esc(x.term)}</h2>
+    <p class="gm">${esc(x.meaning)}</p>
+    <p class="meta">Where the act defines this word, that definition is the law.</p>
+    <div class="btns"><button class="btn pri" data-close>Got it</button><a class="btn" href="#glossary" data-close>All legal words</a></div></div>`;
+  sheet.hidden = scrim.hidden = false;
+}
+
 function citation(r) { return `Section ${numLabel(r)}, ${CODES[r.code].title}`; }
 
 function viewSection(ref) {
@@ -193,7 +277,7 @@ function viewSection(ref) {
   const heading = mode === "hi" ? sec.headingHi || sec.heading : sec.heading;
   const chapT = mode === "hi" ? sec.chapterTitleHi || sec.chapterTitle : sec.chapterTitle;
   const chips = parsed.subStarts.length ? `<div class="chips subs">${parsed.subStarts.map(([s], i) => `<button class="chip${ref.sub === s ? " on" : ""}" data-sub="${esc(s)}">${i === 0 ? esc(sec.num) : ""}(${esc(s)})</button>`).join("")}</div>` : "";
-  const textEn = `<div class="text">${renderText(parsed, lastWords, ref.sub)}</div>`;
+  const textEn = `<div class="text">${glossify(renderText(parsed, lastWords, ref.sub))}</div>`;
   const textHi = hiParsed ? `<div class="text hi" lang="hi">${renderText(hiParsed, lastWords, ref.sub)}</div>` : "";
   const text = mode === "hi" ? textHi : mode === "both" ? textEn + `<h3 class="lbl">हिंदी</h3>` + textHi : textEn;
   const both = c.isNew && earlier.length
@@ -212,9 +296,10 @@ function viewSection(ref) {
       <h1 class="sh"${hasDeva(heading) ? ' lang="hi"' : ""}>${esc(heading)}</h1>
       ${olds.length ? `<a class="earlier" href="${cmp}">Earlier <b class="c-${c.cp}">${esc(CODES[c.cp].label)} ${esc(olds.join(", "))}${earlier.every(e => e.official) ? "" : " ≈"}</b> ›</a><p class="srcl ok">${earlier.every(e => e.official) ? "✓ Official NCRB comparison table" : "≈ some links matched by wording; the rest are from the official table"}</p>` : ""}
       ${D.isNewSection(sec.code, sec.num) && !olds.length ? `<p class="srcl">New in ${esc(c.label)} · no earlier section</p>` : ""}
+      ${simpleCard(sec, D.classification(sec.code, sec.num), ref.sub)}
       ${glance(sec.code, sec.num, D.classification(sec.code, sec.num), ref.sub)}
       ${chips}${text}
-      <p class="foot">Official text from India Code. Not legal advice: check the gazette before relying on it in court.</p>
+      <p class="foot">Official text from India Code. Not legal advice: check the gazette before relying on it in court.${mode !== "hi" ? ` <button type="button" class="lnk" data-act="gloss">${glossOn ? "Hide" : "Show"} word explanations</button>` : ""}</p>
     </article>
     <div class="bar">
       <button class="btn pri" data-act="copy">Copy</button>
@@ -262,7 +347,7 @@ function render() {
   document.body.classList.toggle("reading", reading);
   const lv = reading ? routeOf(lastList) : r;
   listEl.innerHTML = lv.v === "act" ? viewAct(lv.code) : lv.v === "ch" ? viewChapter(lv.code, lv.ch) : lv.v === "browse" ? viewBrowse()
-    : lv.v === "saved" ? viewSaved() : lv.v === "recent" ? viewRecent() : lv.v === "about" ? viewAbout()
+    : lv.v === "saved" ? viewSaved() : lv.v === "recent" ? viewRecent() : lv.v === "about" ? viewAbout() : lv.v === "glossary" ? viewGlossary()
     : (lv.v === "results" || query) ? viewResults() : viewHome();
   document.body.classList.toggle("tab-search", !reading && (lv.v === "home" || lv.v === "results"));
   document.body.classList.toggle("empty-q", !query);
@@ -377,6 +462,8 @@ document.addEventListener("click", e => {
   const t = e.target.closest("button,a");
   if (!t) return;
   if (t.classList.contains("install")) { install(); return; }
+  if (t.dataset.gl != null) { glossSheet(+t.dataset.gl); return; }
+  if (t.dataset.act === "gloss") { glossOn = !glossOn; store.set("gloss", glossOn); render(); return; }
   if (t.dataset.q != null) { qEl.value = t.dataset.q; query = t.dataset.q; filter = null; lastList = "results"; history.replaceState(null, "", "#results"); render(); return; }
   if (t.dataset.f != null) { filter = t.dataset.f || null; render(); return; }
   if (t.dataset.lang) { lang = t.dataset.lang; store.set("lang", lang); render(); return; }
@@ -401,6 +488,7 @@ document.addEventListener("click", e => {
   if (t.dataset.act === "link") { copy(location.href, "Link copied"); return; }
 });
 addEventListener("hashchange", render);
+document.addEventListener("toggle", e => { if (e.target.classList?.contains("simple")) { simpleOpen = e.target.open; store.set("simple", simpleOpen); } }, true);
 addEventListener("keydown", e => {
   if (e.key === "/" && document.activeElement !== qEl) { e.preventDefault(); qEl.focus(); qEl.select(); }
   if (e.key === "Escape") { const m = $("#copymenu"); if (m && !m.hidden) m.hidden = true; closeDrawer(); sheet.hidden = true; }

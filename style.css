@@ -226,3 +226,33 @@ body.drawer #drawer{transform:none}
 @media(min-width:980px){.sticky .x{display:none}}
 @media(max-width:420px){.cl,.il{padding-left:38px}.it{padding-left:60px}.it .n{left:22px}.facts{grid-template-columns:1fr 1fr}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ---------- plain language (website only) ---------- */
+.simple{border:1.5px solid var(--BNS);border-radius:20px;margin:14px 0;background:var(--BNSbg);color:var(--ink)}
+.simple summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:14px 18px;min-height:48px}
+.simple summary::-webkit-details-marker{display:none}
+.simple summary::after{content:"";margin-left:auto;width:8px;height:8px;border:solid var(--ink2);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .2s}
+.simple[open] summary::after{transform:rotate(-135deg)}
+.simple .st{font-weight:600;font-size:16px}
+.simple .sl{font-size:12px;color:var(--ink2);border:1px solid currentColor;border-radius:99px;padding:1px 8px}
+.simple .sb{padding:0 18px 16px}
+.simple p{margin:0 0 10px;font-size:15.5px;line-height:1.6}
+.simple .mean{font-size:17px;line-height:1.6}
+.simple b{font-weight:600}
+.simple .ex b,.simple .pn b{display:block;font-size:13px;color:var(--ink2);font-weight:500}
+.simple .pts{margin:0 0 12px;padding-left:20px;line-height:1.55;font-size:15.5px}.simple .pts li{margin:4px 0}
+.simple .pf{background:var(--bg);border-radius:14px;padding:10px 14px;margin:4px 0 12px}
+.simple .pf .k{font-size:13px;color:var(--ink2);margin:0 0 4px}.simple .for{font-family:var(--mono)}
+.simple .pf ul{margin:0;padding-left:18px;font-size:15px;line-height:1.55}.simple .pf li{margin:3px 0}
+.simple .pf li.by::marker{color:var(--good)}.simple .pf li.bn::marker{color:var(--bad)}
+.simple .from{font-size:14px;color:var(--warn);background:var(--warnbg);border-radius:12px;padding:8px 12px}
+.simple a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.simple .sn{font-size:13px;color:var(--ink2);margin:0}
+.text .gl{all:unset;cursor:pointer;text-decoration:underline dotted var(--BNS) 2px;text-underline-offset:4px;border-radius:4px}
+.text .gl:hover,.text .gl:focus-visible{background:var(--BNSbg);outline:none}
+.lnk{all:unset;cursor:pointer;text-decoration:underline;text-underline-offset:3px;color:var(--ink2)}
+.sh-in .k{font-size:13px;color:var(--ink2);margin:0 0 4px}.sh-in .gm{font-size:17px;line-height:1.6;margin:0 0 10px}
+.sh-in .btns{display:flex;gap:8px}.sh-in .btns .btn{flex:1}
+.gloss{margin:8px 0 24px}.gloss>div{padding:12px 0;border-bottom:1px solid var(--line)}
+.gloss dt{font-weight:600;font-size:16px}.gloss dd{margin:4px 0 0;color:var(--ink2);line-height:1.55}
+.gl-link .tile{background:var(--BNSbg);color:var(--BNS)}
