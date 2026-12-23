@@ -1,0 +1,337 @@
+// Data layer: a port of the Android app's LawDb.kt and Models.kt.
+// Loads data/laws.bin (gzip + AES-GCM, see tools/web_pack.mjs), keeps the encrypted file in
+// IndexedDB so later visits skip the download, and opens it with sql.js.
+import { DB_VERSION, K, M } from "./k.js";
+
+export const CODES = {
+  BNS: { label: "BNS", title: "Bharatiya Nyaya Sanhita, 2023", actNo: "Act No. 45 of 2023", isNew: true, family: "Offences", short: "BNS 2023", cp: "IPC", since: "In force from 1 July 2024" },
+  IPC: { label: "IPC", title: "Indian Penal Code, 1860", actNo: "Act No. 45 of 1860", isNew: false, family: "Offences", short: "IPC 1860", cp: "BNS", since: "Offences before 1 July 2024" },
+  BNSS: { label: "BNSS", title: "Bharatiya Nagarik Suraksha Sanhita, 2023", actNo: "Act No. 46 of 2023", isNew: true, family: "Procedure", short: "BNSS 2023", cp: "CRPC", since: "In force from 1 July 2024" },
+  CRPC: { label: "CrPC", title: "Code of Criminal Procedure, 1973", actNo: "Act No. 2 of 1974", isNew: false, family: "Procedure", short: "CrPC 1973", cp: "BNSS", since: "Cases begun before 1 July 2024" },
+  BSA: { label: "BSA", title: "Bharatiya Sakshya Adhiniyam, 2023", actNo: "Act No. 47 of 2023", isNew: true, family: "Evidence", short: "BSA 2023", cp: "IEA", since: "In force from 1 July 2024" },
+  IEA: { label: "IEA", title: "Indian Evidence Act, 1872", actNo: "Act No. 1 of 1872", isNew: false, family: "Evidence", short: "IEA 1872", cp: "BSA", since: "Cases begun before 1 July 2024" },
+};
+export const ORDER = Object.keys(CODES);
+export const NEW_CODES = ORDER.filter(c => CODES[c].isNew);
+
+export const refLabel = r => `${CODES[r.code].label} ${r.num}` + (r.sub ? `(${r.sub})` : "");
+export const numLabel = r => r.num + (r.sub ? `(${r.sub})` : "");
+
+// ---------------- loading ----------------
+
+function idb() {
+  return new Promise((ok, bad) => {
+    const r = indexedDB.open("dhara", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("files");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => bad(r.error);
+  });
+}
+async function cacheGet(key) {
+  try {
+    const d = await idb();
+    return await new Promise(ok => { const q = d.transaction("files").objectStore("files").get(key); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); });
+  } catch { return null; }
+}
+async function cachePut(key, val) {
+  try {
+    const d = await idb();
+    const t = d.transaction("files", "readwrite");
+    t.objectStore("files").clear();
+    t.objectStore("files").put(val, key);
+  } catch { /* private mode or blocked: fine, we download next time */ }
+}
+
+async function download(onProgress) {
+  const res = await fetch("data/laws.bin");
+  if (!res.ok) throw new Error("Could not load the acts (" + res.status + ")");
+  const total = +res.headers.get("Content-Length") || 2_006_252;
+  const reader = res.body.getReader();
+  const parts = []; let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    onProgress?.(got, total);
+  }
+  const buf = new Uint8Array(got); let o = 0;
+  for (const p of parts) { buf.set(p, o); o += p.length; }
+  return buf.buffer;
+}
+
+async function decrypt(buf) {
+  const key = await crypto.subtle.importKey("raw", new Uint8Array(K.map((b, i) => b ^ M[i])), "AES-GCM", false, ["decrypt"]);
+  const bytes = new Uint8Array(buf);
+  const gz = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, key, bytes.slice(12));
+  const stream = new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+let db = null;
+export async function open(onProgress) {
+  const SQL = await initSqlJs({ locateFile: f => "vendor/" + f });
+  let buf = await cacheGet(DB_VERSION);
+  if (!buf) {
+    buf = await download(onProgress);
+    cachePut(DB_VERSION, buf);
+  }
+  onProgress?.(-1);
+  db = new SQL.Database(await decrypt(buf));
+}
+
+function q(sql, params = []) {
+  const st = db.prepare(sql);
+  st.bind(params);
+  const out = [];
+  while (st.step()) out.push(st.get());
+  st.free();
+  return out;
+}
+
+// ---------------- sections ----------------
+
+export function chapterCase(s) {
+  const t = (s || "").replace(/[\[\]*]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  return (t.charAt(0).toUpperCase() + t.slice(1)).replace(/\bindia\b/g, "India");
+}
+
+export function section(code, num) {
+  const r = q("SELECT code,num,heading,chapter,chapter_title,text,repealed,heading_hi,chapter_title_hi,text_hi FROM sections WHERE code=? AND num=?", [code, String(num).toUpperCase()])[0];
+  if (!r) return null;
+  return { code: r[0], num: r[1], heading: r[2], chapter: r[3], chapterTitle: chapterCase(r[4]), text: r[5], repealed: r[6] === 1, headingHi: r[7], chapterTitleHi: r[8], textHi: r[9] };
+}
+
+export const sectionCount = code => q("SELECT count(*) FROM sections WHERE code=?", [code])[0][0];
+
+export function chapters(code) {
+  return q(`SELECT chapter, chapter_title, count(*),
+      (SELECT num FROM sections s2 WHERE s2.code=s.code AND s2.chapter=s.chapter ORDER BY ord LIMIT 1),
+      (SELECT num FROM sections s2 WHERE s2.code=s.code AND s2.chapter=s.chapter ORDER BY ord DESC LIMIT 1)
+    FROM sections s WHERE code=? GROUP BY chapter ORDER BY min(ord)`, [code])
+    .map(r => ({ code, chapter: r[0], title: chapterCase(r[1]), count: r[2], first: r[3], last: r[4] }));
+}
+
+const toRow = r => ({ code: r[0], num: r[1], heading: r[2], chapter: r[3], chapterTitle: chapterCase(r[4]) });
+
+export const chapterSections = (code, ch) =>
+  withLinks(q("SELECT code,num,heading,chapter,chapter_title FROM sections WHERE code=? AND chapter=? ORDER BY ord", [code, ch]).map(toRow));
+
+export function rowsFor(refs) {
+  const out = new Map();
+  for (const r of refs) {
+    const k = r.code + " " + r.num;
+    if (out.has(k)) continue;
+    const x = q("SELECT code,num,heading,chapter,chapter_title FROM sections WHERE code=? AND num=?", [r.code, r.num])[0];
+    if (x) out.set(k, toRow(x));
+  }
+  return out;
+}
+
+/** First Schedule rows: BNSS schedule for BNS; CrPC schedule (cross-checked) for IPC. */
+export const classification = (code, num) =>
+  q("SELECT sub, clause, offence, punishment, cognizable, bailable, court FROM schedule WHERE code=? AND num=? ORDER BY ord", [code, num])
+    .map(r => ({ sub: r[0], clause: r[1], offence: r[2], punishment: r[3], cognizable: r[4] === "Cognizable", bailable: r[5] === "Bailable", court: r[6] }));
+
+// ---------------- old <-> new links ----------------
+
+/** What became of an old section: {kind:'replaced', targets, official} | {kind:'none', official} | {kind:'unknown'} */
+export function fate(code, num) {
+  const rows = q("SELECT new_num, new_sub, source FROM links WHERE old_code=? AND old_num=? ORDER BY rowid", [code, num]);
+  if (!rows.length) return { kind: "unknown" };
+  if (rows[0][0] == null) return { kind: "none", official: rows[0][2].startsWith("ncrb") };
+  return { kind: "replaced", official: rows[0][2] === "ncrb", targets: rows.filter(r => r[0] != null).map(r => ({ code: CODES[code].cp, num: r[0], sub: r[1] })) };
+}
+
+/** Old sections linked to a new section, in the old act's order. */
+export const oldFor = (code, num) =>
+  q(`SELECT l.old_num, l.new_sub, l.source FROM links l JOIN sections s ON s.code=l.old_code AND s.num=l.old_num
+     WHERE l.new_code=? AND l.new_num=? ORDER BY s.ord, l.new_sub`, [code, num])
+    .map(r => ({ num: r[0], sub: r[1], official: r[2] === "ncrb" }));
+
+export const isNewSection = (code, num) => q("SELECT 1 FROM new_sections WHERE code=? AND num=?", [code, num]).length > 0;
+
+export function compactNums(nums) {
+  const out = []; let i = 0;
+  const dig = s => /^\d+$/.test(s);
+  while (i < nums.length) {
+    let j = i;
+    while (j + 1 < nums.length && dig(nums[j]) && dig(nums[j + 1]) && +nums[j + 1] === +nums[j] + 1) j++;
+    out.push(j - i >= 2 ? `${nums[i]}–${nums[j]}` : nums.slice(i, j + 1).join(", "));
+    i = j + 1;
+  }
+  return out.join(", ");
+}
+
+const linkCache = new Map();
+/** "was IPC 415, 417", "new in BNSS" or "now BNS 318(4)". */
+export function linkLabel(code, num) {
+  const k = code + " " + num;
+  if (linkCache.has(k)) return linkCache.get(k);
+  const c = CODES[code], other = CODES[c.cp];
+  let v = null;
+  if (c.isNew) {
+    const olds = [...new Set(oldFor(code, num).map(o => o.num))];
+    v = olds.length ? `was ${other.label} ${compactNums(olds)}` : isNewSection(code, num) ? `new in ${c.label}` : null;
+  } else {
+    const f = fate(code, num);
+    v = f.kind === "replaced" ? `now ${other.label} ` + f.targets.map(numLabel).join(", ") : f.kind === "none" ? `no ${other.label} equivalent` : null;
+  }
+  linkCache.set(k, v);
+  return v;
+}
+
+function withLinks(rows) { return rows.map(r => ({ ...r, link: r.link ?? linkLabel(r.code, r.num) })); }
+
+// ---------------- search ----------------
+
+const STOP = new Set(["the", "of", "a", "an", "and", "or", "to", "in", "by", "for", "on", "is", "section", "sec", "u", "s"]);
+const ACT = String.raw`bnss|bns|ipc|cr\.?\s?p\.?\s?c\.?|crpc|bsa|iea|i\.?e\.?a\.?|evidence\s+act|evidence`;
+const numRe = new RegExp(String.raw`^(?:(${ACT})\s*)?(?:u\/?s\.?|sec(?:tion)?\.?|s\.)?\s*(\d{1,3}[a-z]{0,2})\s*(?:\(\s*(\d+)\s*\))?(?:\s*(${ACT}))?$`, "i");
+
+/** "BNS 103", "crpc 438", "65B evidence", "318(4)" -> {code|null, num, sub|null} */
+export function parseNumber(s) {
+  const m = numRe.exec(s.trim());
+  if (!m) return null;
+  const name = (m[1] || m[4] || "").toLowerCase().replace(/[.\s]/g, "");
+  const code = !name ? null : name === "crpc" ? "CRPC" : (name === "iea" || name.startsWith("evidence")) ? "IEA" : name.toUpperCase();
+  return { code, num: m[2].toUpperCase(), sub: m[3] || null };
+}
+
+export function numSort(n) {
+  const m = /(\d+)([A-Z]*)/.exec(n);
+  if (!m) return 0;
+  return +m[1] * 100 + [...m[2]].reduce((a, ch) => a * 27 + (ch.charCodeAt(0) - 64), 0);
+}
+
+const groupTitle = code => `${CODES[code].label} · ${CODES[code].title}` + (CODES[code].isNew ? "" : " · old");
+
+export function search(raw) {
+  const s = raw.trim();
+  const n = parseNumber(s);
+  return n ? numberSearch(s, n.code, n.num) : wordSearch(s);
+}
+
+function numberSearch(s, only, n) {
+  const groups = [];
+  const codes = only ? [only] : ORDER;
+  for (const code of codes) {
+    const c = CODES[code];
+    const exact = q("SELECT code,num,heading,chapter,chapter_title FROM sections WHERE code=? AND num=?", [code, n]).map(toRow);
+    if (exact.length) {
+      groups.push({ title: groupTitle(code), rows: withLinks(exact) });
+      if (!c.isNew) {
+        const f = fate(code, n);
+        if (f.kind === "replaced") {
+          const rows = rowsFor(f.targets);
+          const seen = new Set();
+          groups.push({ title: `${c.label} ${n} is now`, rows: f.targets.map(t => {
+            const r = rows.get(t.code + " " + t.num);
+            if (!r || seen.has(t.num + t.sub)) return null;
+            seen.add(t.num + t.sub);
+            return { ...r, sub: t.sub, link: `was ${c.label} ${n}` };
+          }).filter(Boolean) });
+        }
+      }
+    }
+    if (c.isNew) {
+      const oc = c.cp;
+      const old = oldFor(code, n).filter(o => only || o.num !== n);
+      if (old.length) {
+        const rows = rowsFor(old.map(o => ({ code: oc, num: o.num })));
+        const seen = new Set();
+        groups.push({ title: `Old sections that are now ${c.label} ${n}`, rows: old.map(o => {
+          const r = rows.get(oc + " " + o.num);
+          if (!r || seen.has(o.num)) return null;
+          seen.add(o.num);
+          return { ...r, link: `now ${c.label} ${n}` + (o.sub ? `(${o.sub})` : "") };
+        }).filter(Boolean) });
+      }
+    }
+  }
+  if (!groups.length) {
+    for (const code of codes) {
+      const near = q("SELECT code,num,heading,chapter,chapter_title FROM sections WHERE code=? AND num LIKE ? ORDER BY num_int, num_suffix LIMIT 12", [code, n + "%"]).map(toRow);
+      if (near.length) groups.push({ title: `${CODES[code].label} numbers starting ${n}`, rows: withLinks(near) });
+    }
+  }
+  return { query: s, groups, isNumber: true, number: n };
+}
+
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function wordSearch(s) {
+  const words = (s.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || []).filter(w => !STOP.has(w));
+  if (!words.length) return { query: s, groups: [], isNumber: false, words };
+  const match = words.map(w => w + "*").join(" ");
+  let rows;
+  try {
+    rows = q(`SELECT s.code, s.num, s.heading, s.chapter, s.chapter_title, snippet(sections_fts, char(1), char(2), '…', -1, 14), s.repealed, s.tags, coalesce(s.heading_hi, '')
+              FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid WHERE sections_fts MATCH ? LIMIT 800`, [match]);
+  } catch { rows = []; }
+  const ql = s.toLowerCase();
+  const scored = rows.filter(r => r[6] !== 1).map(r => {
+    const heading = r[2], h = heading.toLowerCase(), hh = r[8];
+    const tags = r[7].split(",").map(t => t.trim()).filter(Boolean);
+    let score = 0;
+    for (const w of words) if (new RegExp("\\b" + escRe(w)).test(h) || hh.split(" ").some(p => p.startsWith(w))) score += 10;
+    if (h.startsWith(words[0])) score += 4;
+    if (h.includes(ql)) score += 8;
+    if (words.length > 1 && h.includes(words.join(" "))) score += 4;
+    const hit = t => t.toLowerCase().split(" ").some(p => words.some(w => p.startsWith(w)));
+    const tagHit = tags.find(t => words.every(w => t.toLowerCase().split(" ").some(p => p.startsWith(w)))) ?? tags.find(hit);
+    if (tagHit) score += 15;
+    score -= Math.floor(h.length / 40);
+    let snippet = r[5].replace(/\s+/g, " ").trim();
+    if (!snippet.includes("\u0001") && tagHit) snippet = "Search word: \u0001" + tagHit + "\u0002";
+    return { row: { code: r[0], num: r[1], heading, chapter: r[3], chapterTitle: chapterCase(r[4]), snippet }, score };
+  });
+  const byCode = {};
+  for (const code of ORDER) byCode[code] = scored.filter(x => x.row.code === code).sort((a, b) => b.score - a.score || numSort(a.row.num) - numSort(b.row.num));
+  const best = code => byCode[code][0]?.score ?? -99;
+  const fams = [...NEW_CODES].sort((a, b) => Math.max(best(b), best(CODES[b].cp)) - Math.max(best(a), best(CODES[a].cp)));
+  const groups = fams.flatMap(c => [c, CODES[c].cp])
+    .map(code => byCode[code].length ? { title: groupTitle(code), rows: withLinks(byCode[code].slice(0, 60).map(x => x.row)) } : null)
+    .filter(Boolean);
+  return { query: s, groups, isNumber: false, words };
+}
+
+// ---------------- section text ----------------
+
+const subRe = /^(?:\d{0,2}\[)?\((\d+)\)\s/;
+const headRe = /^\[?\s*\d+[A-Z]*\.\s*(.*?)(\.\s*)?(—|––|–|-{1,2})\s*(\(\d+\)\s.*)$/;
+
+function starts(lines) {
+  const st = []; let next = 1;
+  lines.forEach((l, i) => { const m = subRe.exec(l); if (m && +m[1] === next) { st.push([m[1], i]); next++; } });
+  return st.length >= 2 ? st : [];
+}
+
+/** Section text split into paragraphs with the paragraph index where each sub-section starts. */
+export function parse(sec) {
+  const lines = sec.text.split("\n").map(l => l.trim()).filter(Boolean);
+  if (lines.length) {
+    const m = headRe.exec(lines[0]);
+    if (m) lines[0] = m[4];
+    else {
+      const d = /(—|––|–)/.exec(lines[0]);
+      if (d && d.index < sec.heading.length + sec.num.length + 12) {
+        const rest = lines[0].slice(d.index + d[0].length).trim();
+        if (rest) lines[0] = rest;
+      }
+    }
+  }
+  return { paragraphs: lines, subStarts: starts(lines) };
+}
+
+/** Hindi text is stored without the "N. heading—" opening line. */
+export function parseHindi(text) {
+  const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
+  return { paragraphs: lines, subStarts: starts(lines) };
+}
+
+export function subText(p, sub) {
+  const i = p.subStarts.findIndex(s => s[0] === sub);
+  if (i < 0) return null;
+  const to = p.subStarts[i + 1]?.[1] ?? p.paragraphs.length;
+  return p.paragraphs.slice(p.subStarts[i][1], to).join("\n");
+}
