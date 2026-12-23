@@ -24,10 +24,10 @@ export function setMode(m) {
   NEW_CODES = ORDER.filter(c => CODES[c].isNew);
 }
 /** Search the other mode's acts without switching: for "Also in ..." suggestions. */
-export function searchIn(m, raw) {
+export function searchIn(m, raw, limit) {
   const keep = mode;
   setMode(m);
-  try { return search(raw); } finally { setMode(keep); }
+  try { return search(raw, limit); } finally { setMode(keep); }
 }
 export const modeOf = code => CODES[code]?.mv ? "mv" : "crim";
 
@@ -94,6 +94,7 @@ export async function open(onProgress) {
   }
   onProgress?.(-1);
   db = new SQL.Database(await decrypt(buf));
+  index();
 }
 
 function q(sql, params = []) {
@@ -239,10 +240,14 @@ export function numSort(n) {
 
 const groupTitle = code => `${CODES[code].label} · ${CODES[code].title}` + (CODES[code].isNew ? "" : " · old");
 
-export function search(raw) {
+/** Groups carry `total`; a word search only builds the first `limit` rows of each group, which is what keeps typing fast. */
+export function search(raw, limit = 60) {
   const s = raw.trim();
   const n = parseNumber(s);
-  return n ? numberSearch(s, n.code, n.num) : wordSearch(s);
+  if (!n) return wordSearch(s, limit);
+  const r = numberSearch(s, n.code, n.num);
+  for (const g of r.groups) g.total = g.rows.length;
+  return r;
 }
 
 function numberSearch(s, only, n) {
@@ -293,44 +298,71 @@ function numberSearch(s, only, n) {
 
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function wordSearch(s) {
+// Headings and search words for every section, read once so a keystroke only asks SQLite "which sections match".
+let idx = null;
+function index() {
+  if (idx) return idx;
+  idx = new Map();
+  for (const r of q("SELECT id, code, num, heading, chapter, chapter_title, repealed, tags, coalesce(heading_hi, '') FROM sections")) {
+    if (r[6] === 1) continue;
+    const tags = (r[7] || "").split(",").map(t => t.trim()).filter(Boolean);
+    idx.set(r[0], { id: r[0], code: r[1], num: r[2], heading: r[3], chapter: r[4], chapterTitle: r[5], rawTags: r[7] || "", tags,
+      h: r[3].toLowerCase(), hh: r[8].split(" "), tw: tags.map(t => t.toLowerCase().split(" ")), n: numSort(r[2]) });
+  }
+  return idx;
+}
+let lastMatch = { m: null, ids: [] }; // shared by the two modes' searches for the same words
+function matchIds(match) {
+  if (lastMatch.m !== match) {
+    let ids = [];
+    try { ids = q("SELECT rowid FROM sections_fts WHERE sections_fts MATCH ?", [match]).map(r => r[0]); } catch { }
+    lastMatch = { m: match, ids };
+  }
+  return lastMatch.ids;
+}
+
+function wordSearch(s, limit) {
   const words = (s.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || []).filter(w => !STOP.has(w));
   if (!words.length) return { query: s, groups: [], isNumber: false, words };
   const match = words.map(w => w + "*").join(" ");
-  let rows;
-  try {
-    rows = q(`SELECT s.code, s.num, s.heading, s.chapter, s.chapter_title, snippet(sections_fts, char(1), char(2), '…', -1, 14), s.repealed, s.tags, coalesce(s.heading_hi, '')
-              FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid WHERE sections_fts MATCH ? LIMIT 1200`, [match]).filter(r => ORDER.includes(r[0])); // filter here: a code filter in SQL makes SQLite skip the index
-  } catch { rows = []; }
-  const ql = s.toLowerCase();
-  const scored = rows.filter(r => r[6] !== 1).map(r => {
-    const heading = r[2], h = heading.toLowerCase(), hh = r[8];
-    const tags = r[7].split(",").map(t => t.trim()).filter(Boolean);
+  const ql = s.toLowerCase(), joined = words.join(" "), res = words.map(w => new RegExp("\\b" + escRe(w)));
+  const all = index(), byCode = {};
+  for (const code of ORDER) byCode[code] = [];
+  for (const id of matchIds(match)) {
+    const r = all.get(id);
+    if (!r || !byCode[r.code]) continue;
     let score = 0;
-    for (const w of words) if (new RegExp("\\b" + escRe(w)).test(h) || hh.split(" ").some(p => p.startsWith(w))) score += 10;
-    if (h.startsWith(words[0])) score += 4;
-    if (h.includes(ql)) score += 8;
-    if (words.length > 1 && h.includes(words.join(" "))) score += 4;
-    const hit = t => t.toLowerCase().split(" ").some(p => words.some(w => p.startsWith(w)));
-    const tagHit = tags.find(t => words.every(w => t.toLowerCase().split(" ").some(p => p.startsWith(w)))) ?? tags.find(hit);
-    const fullTag = tags.some(t => words.every(w => t.toLowerCase().split(" ").some(p => p.startsWith(w))));
-    if (tagHit) score += fullTag && r[0] === "MVA" ? 22 : 15;
-    if (r[0] === "MVA" && mvSecs().has(r[1])) score += 6; // the section that fines it before the section that sets the duty
-    score -= Math.floor(h.length / 40);
-    let snippet = r[5].replace(/\s+/g, " ").trim();
-    if (!snippet.includes("\u0001") && tagHit) snippet = "Search word: \u0001" + tagHit + "\u0002";
-    // MV snippets that came from the search-word list read as a jumble: show the one word that matched
-    else if (r[0] === "MVA" && tagHit && r[7].includes(snippet.replace(/[\u0001\u0002…]/g, "").trim().slice(0, 24))) snippet = "Search word: \u0001" + tagHit + "\u0002";
-    return { row: { code: r[0], num: r[1], heading, chapter: r[3], chapterTitle: chapterCase(r[4]), snippet }, score };
-  });
-  const byCode = {};
-  for (const code of ORDER) byCode[code] = scored.filter(x => x.row.code === code).sort((a, b) => b.score - a.score || numSort(a.row.num) - numSort(b.row.num));
+    words.forEach((w, i) => { if (res[i].test(r.h) || r.hh.some(p => p.startsWith(w))) score += 10; });
+    if (r.h.startsWith(words[0])) score += 4;
+    if (r.h.includes(ql)) score += 8;
+    if (words.length > 1 && r.h.includes(joined)) score += 4;
+    let t = r.tw.findIndex(ps => words.every(w => ps.some(p => p.startsWith(w))));
+    const full = t >= 0;
+    if (!full) t = r.tw.findIndex(ps => ps.some(p => words.some(w => p.startsWith(w))));
+    if (t >= 0) score += full && r.code === "MVA" ? 22 : 15;
+    if (r.code === "MVA" && mvSecs().has(r.num)) score += 6; // the section that fines it before the section that sets the duty
+    score -= Math.floor(r.h.length / 40);
+    byCode[r.code].push({ r, score, tagHit: t >= 0 ? r.tags[t] : null });
+  }
+  for (const code of ORDER) byCode[code].sort((a, b) => b.score - a.score || a.r.n - b.r.n);
   const best = code => byCode[code]?.[0]?.score ?? -99;
   const fams = [...NEW_CODES].sort((a, b) => Math.max(best(b), best(CODES[b].cp)) - Math.max(best(a), best(CODES[a].cp)));
-  const groups = fams.flatMap(c => [c, CODES[c].cp]).filter(Boolean)
-    .map(code => byCode[code].length ? { title: groupTitle(code), rows: withLinks(byCode[code].slice(0, 60).map(x => x.row)) } : null)
-    .filter(Boolean);
+  const shown = fams.flatMap(c => [c, CODES[c].cp]).filter(c => c && byCode[c].length)
+    .map(code => ({ code, total: Math.min(60, byCode[code].length), top: byCode[code].slice(0, Math.min(60, limit)) }));
+  const snips = snippets(match, shown.flatMap(g => g.top.map(x => x.r.id)));
+  const groups = shown.map(g => ({ code: g.code, title: groupTitle(g.code), total: g.total, rows: withLinks(g.top.map(({ r, tagHit }) => {
+    let snippet = (snips.get(r.id) || "").replace(/\s+/g, " ").trim();
+    if (!snippet.includes("\u0001") && tagHit) snippet = "Search word: \u0001" + tagHit + "\u0002";
+    // MV snippets that came from the search-word list read as a jumble: show the one word that matched
+    else if (r.code === "MVA" && tagHit && r.rawTags.includes(snippet.replace(/[\u0001\u0002…]/g, "").trim().slice(0, 24))) snippet = "Search word: \u0001" + tagHit + "\u0002";
+    return { code: r.code, num: r.num, heading: r.heading, chapter: r.chapter, chapterTitle: chapterCase(r.chapterTitle), snippet };
+  })) }));
   return { query: s, groups, isNumber: false, words };
+}
+/** Matching text for just the rows on screen (this is the slow part of a search). */
+function snippets(match, ids) {
+  if (!ids.length) return new Map();
+  return new Map(q(`SELECT rowid, snippet(sections_fts, char(1), char(2), '…', -1, 14) FROM sections_fts WHERE sections_fts MATCH ? AND +rowid IN (${ids.join(",")})`, [match]));
 }
 
 // ---------------- section text ----------------
