@@ -155,6 +155,13 @@ del{color:var(--bad);text-decoration-thickness:1.5px}ins{color:var(--good);text-
 
 /* phone and narrow panes: one pane at a time */
 @media(max-width:979px){
+  /* phones: the whole page scrolls, so the header scrolls away and leaves room to read */
+  html,body{height:auto}
+  body{display:block;overflow:visible;overflow-x:clip}
+  main{display:block}
+  .pane{overflow:visible}
+  .chips.filt{top:0}
+  .menu{position:fixed;bottom:76px}
   main{grid-template-columns:minmax(0,1fr)}
   #read{display:none}#list{border:0}
   body.reading #read{display:flex}body.reading #list{display:none}

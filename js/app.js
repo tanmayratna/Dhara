@@ -247,7 +247,7 @@ function render() {
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("on", a.getAttribute("href") === "#" + (lv.v === "results" ? "home" : lv.v) || (lv.v === "home" && a.getAttribute("href") === "#home") || ((lv.v === "act" || lv.v === "ch") && a.getAttribute("href") === "#browse"));
   if (reading) {
     readEl.innerHTML = r.v === "sec" ? viewSection(r.ref) : viewCompare(r.old, r.nw);
-    readEl.scrollTop = 0;
+    readEl.scrollTop = 0; scrollTo(0, 0);
     if (r.v === "sec" && r.ref.sub) document.getElementById("sub-" + r.ref.sub)?.scrollIntoView({ block: "center" });
     document.title = (r.v === "sec" ? refLabel(r.ref) : refLabel(r.old) + " → " + refLabel(r.nw)) + " · Dhara";
   } else {
@@ -319,17 +319,20 @@ addEventListener("keydown", e => {
   if (e.key === "/" && document.activeElement !== qEl) { e.preventDefault(); qEl.focus(); qEl.select(); }
   if (e.key === "Escape") { const m = $("#copymenu"); if (m && !m.hidden) m.hidden = true; }
 });
-readEl.addEventListener("scroll", () => {
+const followClause = () => {
   // sticky pill follows the clause being read
   const stk = $("#stk"); if (!stk) return;
   const r = route(); if (r.v !== "sec") return;
-  const top = readEl.getBoundingClientRect().top + 80;
+  const top = Math.max(readEl.getBoundingClientRect().top, 0) + 80;
   let cur = null;
   for (const p of readEl.querySelectorAll(".text [data-sub]")) { if (p.getBoundingClientRect().top < top) cur = p.dataset.sub; else break; }
   const base = refLabel({ code: r.ref.code, num: r.ref.num });
   stk.textContent = cur ? `${base}(${cur})` : stk.dataset.base || (stk.dataset.base = stk.textContent);
   if (!cur && stk.dataset.base) stk.textContent = stk.dataset.base;
-}, { passive: true });
+};
+// the reader pane scrolls on wide screens; on phones the whole page does
+readEl.addEventListener("scroll", followClause, { passive: true });
+addEventListener("scroll", followClause, { passive: true });
 
 // ---------------- start ----------------
 const prog = $("#prog");
