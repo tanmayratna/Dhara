@@ -6,8 +6,8 @@
 <title>Dhara</title>
 <meta name="claude:search" content="Dhara is a bare-act reader for Indian criminal law: search and read the BNS, BNSS and BSA alongside the IPC, CrPC and Indian Evidence Act they replaced. Type a section number or an everyday word to find sections, see old-to-new section links, punishment and bail panels, and compare old and new text side by side. Clean black-and-white reading layout with coloured act tags, like a legal research tool or bare act app.">
 <meta name="description" content="Search and read BNS, BNSS, BSA, IPC, CrPC and the Evidence Act, and the Motor Vehicles Act with fines by state. Old sections show their new numbers. Works offline after the first visit.">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff">
+<script>/* light by default; dark only when chosen */try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("dhara.theme"))==="dark"?"dark":"light"}catch(e){document.documentElement.dataset.theme="light"}</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -38,6 +38,7 @@
   </form>
   <div class="modes d" role="group" aria-label="Which law"><button type="button" data-mode="crim" class="on" aria-pressed="true">Criminal law</button><button type="button" data-mode="mv" aria-pressed="false">Motor Vehicles</button></div>
   <nav><a href="#home">Search</a><a href="#browse">Browse</a><a href="#saved" class="d">Saved</a></nav>
+  <button type="button" class="ib d themeb" data-act="theme" aria-label="Switch to dark mode"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="moon" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/><g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></svg></button>
   <a id="savedBtn" class="ib m" href="#saved" aria-label="Saved sections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-3.5L7 20z"/></svg></a>
 </header>
 <div id="scrim" hidden></div>
@@ -52,6 +53,7 @@
   <a href="#browse" class="dl">Browse the acts</a>
   <a href="#glossary" class="dl">Legal words in plain English</a>
   <button type="button" class="dl install" hidden>Install app<span>Opens full screen from your home screen</span></button>
+  <button type="button" class="dl themer" data-act="theme" role="switch" aria-checked="false">Dark mode<i class="tg" aria-hidden="true"></i></button>
   <a href="#about" class="dl">About the source</a>
 </aside>
 <div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetT" hidden></div>

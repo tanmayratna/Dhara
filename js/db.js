@@ -300,7 +300,7 @@ function wordSearch(s) {
   let rows;
   try {
     rows = q(`SELECT s.code, s.num, s.heading, s.chapter, s.chapter_title, snippet(sections_fts, char(1), char(2), '…', -1, 14), s.repealed, s.tags, coalesce(s.heading_hi, '')
-              FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid WHERE sections_fts MATCH ? AND s.code IN (${ORDER.map(() => "?").join(",")}) LIMIT 800`, [match, ...ORDER]);
+              FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid WHERE sections_fts MATCH ? LIMIT 1200`, [match]).filter(r => ORDER.includes(r[0])); // filter here: a code filter in SQL makes SQLite skip the index
   } catch { rows = []; }
   const ql = s.toLowerCase();
   const scored = rows.filter(r => r[6] !== 1).map(r => {

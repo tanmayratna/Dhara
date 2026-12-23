@@ -436,7 +436,7 @@ function finePanel(sec) {
     <div class="gh"><span>Fine</span>${picker}</div>
     ${rows.length > 1 ? `<div class="chips g">${rows.map((r, i) => `<button class="chip${i ? "" : " on"}" data-fr="${i}">${esc(r.part || r.sec)}</button>`).join("")}</div>` : ""}
     ${rows.map((r, i) => `<div class="fr"${i ? " hidden" : ""}>${fineBody(r)}</div>`).join("")}
-    <p class="src"><b>MV Act</b> Central amounts from the ${esc(src.title)} (${esc(src.publisher)}) · checked ${esc(fmtDate(src.checked))}${st.status === "verified" ? ` · ${esc(st.name)} checked ${esc(fmtDate(st.checked))}` : ""}</p>
+    <p class="src"><b>MV Act</b> Central amounts from ${esc(src.title)} (${esc(src.publisher)}) · checked ${esc(fmtDate(src.checked))}${st.status === "verified" ? ` · ${esc(st.name)} checked ${esc(fmtDate(st.checked))}` : ""}</p>
   </aside>`;
 }
 
@@ -614,6 +614,17 @@ async function install() {
 }
 sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closest("[data-close]")) { sheet.hidden = true; scrim.hidden = drawer.hidden; } });
 
+// ---------------- light / dark (light unless the reader picks dark) ----------------
+function setTheme(t) {
+  document.documentElement.dataset.theme = t; store.set("theme", t);
+  document.querySelector('meta[name="theme-color"]').content = t === "dark" ? "#000000" : "#ffffff";
+  for (const b of document.querySelectorAll("[data-act=theme]")) {
+    if (b.getAttribute("role") === "switch") b.setAttribute("aria-checked", String(t === "dark"));
+    else b.setAttribute("aria-label", t === "dark" ? "Switch to light mode" : "Switch to dark mode");
+  }
+}
+setTheme(store.get("theme", "light") === "dark" ? "dark" : "light");
+
 // ---------------- keep the bottom search box above the on-screen keyboard ----------------
 // Android: the viewport meta asks Chrome to shrink the page for the keyboard (interactive-widget).
 // iPhone: Safari never does that, so lift the box by the height the keyboard covers.
@@ -625,6 +636,8 @@ sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closes
     box.style.transform = covered > 1 ? `translateY(${-covered}px)` : "";
     document.body.classList.toggle("kb", covered > 80);
   };
+  // pages pad themselves (and the Copy/Save bar sits) by the docked box's height
+  new ResizeObserver(() => document.documentElement.style.setProperty("--sbh", box.offsetHeight + "px")).observe(box);
   vv?.addEventListener("resize", dock);
   vv?.addEventListener("scroll", dock);
   phone.addEventListener?.("change", dock);
@@ -660,6 +673,7 @@ document.addEventListener("click", e => {
   if (t.classList.contains("install")) { install(); return; }
   if (t.dataset.mode) { closeDrawer(); if (t.dataset.mode !== mode) { if (t.dataset.keepq) { setMode(t.dataset.mode, false); filter = null; lastList = "results"; history.replaceState(null, "", "#results"); render(); } else setMode(t.dataset.mode, true); } else if (/^#(s|act|ch|cmp)-/.test(location.hash)) location.hash = "home"; return; }
   if (t.dataset.act === "state") { stateSheet(); return; }
+  if (t.dataset.act === "theme") { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); return; }
   if (t.dataset.st) { mvSt = t.dataset.st; store.set("mvState", mvSt); sheet.hidden = true; scrim.hidden = drawer.hidden; render(); toast(`Fines for ${stName()}`); return; }
   if (t.dataset.fr != null) {
     const box = t.closest(".fine"); box.querySelectorAll("[data-fr]").forEach(b => b.classList.toggle("on", b === t));

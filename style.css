@@ -198,7 +198,7 @@ body.drawer #drawer{transform:none}
   .m{display:grid}.d{display:none}
   header{justify-content:space-between;border:0;padding:12px 16px 4px}
   nav{margin:0}
-  body.reading header{display:none}
+  body.reading header{padding:0;min-height:0;height:0}body.reading header>:not(#search){display:none}
   /* the app's composer: a docked panel at the bottom with a two-row box and a round Go button */
   #search{position:fixed;left:0;right:0;bottom:0;max-width:none;z-index:6;background:var(--bg);
     padding:10px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -1px 0 var(--line),0 -12px 24px color-mix(in srgb,var(--bg) 85%,transparent)}
@@ -215,8 +215,14 @@ body.drawer #drawer{transform:none}
   .short{display:flex!important;gap:8px;overflow-x:auto;padding:0 0 10px;margin:0 -16px;padding-inline:16px;scrollbar-width:none}
   .short a{flex:none;background:var(--sf2);border-radius:14px;padding:10px 14px;font-size:14px;font-weight:500}
   body:not(.empty-q) .short,#search:focus-within .short{display:none!important}
-  body:not(.tab-search) #search{display:none}
-  body.tab-search #list{padding-bottom:200px}
+  /* the search box stays docked on every page; smaller away from the Search tab */
+  body:not(.tab-search) .short{display:none!important}
+  body:not(.tab-search) #search:not(:focus-within) .crow{display:none!important}
+  body:not(.tab-search) #search .box{padding-bottom:6px}
+  #list{padding-bottom:calc(var(--sbh,140px) + 40px)}
+  #read{padding-bottom:calc(var(--sbh,90px) + 80px)}
+  .bar{position:fixed;left:0;right:0;bottom:var(--sbh,90px);z-index:5}
+  .menu{bottom:calc(var(--sbh,90px) + 76px)!important}
   /* keyboard open: no home-bar gap, nothing extra above the box */
   body.kb #search{padding-bottom:8px}
   body.kb .short{display:none!important}
@@ -309,3 +315,10 @@ body.mv .hero::before{background-color:var(--MVA)}
 .cross{margin-top:26px;padding-top:4px;border-top:1px dashed var(--line)}
 .cross.big{border:0;margin-top:8px}
 .cross .btn{margin-top:10px}
+/* light / dark switch (light by default) */
+.themeb{display:grid}.themeb svg{fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round}
+:root[data-theme=light] .themeb .sun,:root[data-theme=dark] .themeb .moon{display:none}
+.themer{flex-wrap:nowrap!important}
+.tg{width:44px;height:26px;border-radius:13px;background:var(--line);position:relative;flex:none;transition:background .15s}
+.tg::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0003;transition:transform .15s}
+:root[data-theme=dark] .tg{background:var(--good)}:root[data-theme=dark] .tg::after{transform:translateX(18px)}
