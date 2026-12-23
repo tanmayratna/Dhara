@@ -10,9 +10,26 @@ export const CODES = {
   CRPC: { label: "CrPC", title: "Code of Criminal Procedure, 1973", actNo: "Act No. 2 of 1974", isNew: false, family: "Procedure", short: "CrPC 1973", cp: "BNSS", since: "Cases begun before 1 July 2024" },
   BSA: { label: "BSA", title: "Bharatiya Sakshya Adhiniyam, 2023", actNo: "Act No. 47 of 2023", isNew: true, family: "Evidence", short: "BSA 2023", cp: "IEA", since: "In force from 1 July 2024" },
   IEA: { label: "IEA", title: "Indian Evidence Act, 1872", actNo: "Act No. 1 of 1872", isNew: false, family: "Evidence", short: "IEA 1872", cp: "BSA", since: "Cases begun before 1 July 2024" },
+  MVA: { label: "MV", title: "Motor Vehicles Act, 1988", actNo: "Act No. 59 of 1988", isNew: true, family: "Motor vehicles", short: "MV Act 1988", cp: null, since: "As amended up to 15 August 2026", mv: true },
 };
-export const ORDER = Object.keys(CODES);
-export const NEW_CODES = ORDER.filter(c => CODES[c].isNew);
+// Two modes share one UI: criminal law (six acts) and the Motor Vehicles Act on its own.
+// ORDER and NEW_CODES are live bindings: read them as D.ORDER, not copies.
+export const MODES = { crim: ["BNS", "IPC", "BNSS", "CRPC", "BSA", "IEA"], mv: ["MVA"] };
+export let mode = "crim";
+export let ORDER = MODES.crim;
+export let NEW_CODES = ORDER.filter(c => CODES[c].isNew);
+export function setMode(m) {
+  mode = MODES[m] ? m : "crim";
+  ORDER = MODES[mode];
+  NEW_CODES = ORDER.filter(c => CODES[c].isNew);
+}
+/** Search the other mode's acts without switching: for "Also in ..." suggestions. */
+export function searchIn(m, raw) {
+  const keep = mode;
+  setMode(m);
+  try { return search(raw); } finally { setMode(keep); }
+}
+export const modeOf = code => CODES[code]?.mv ? "mv" : "crim";
 
 export const refLabel = r => `${CODES[r.code].label} ${r.num}` + (r.sub ? `(${r.sub})` : "");
 export const numLabel = r => r.num + (r.sub ? `(${r.sub})` : "");
@@ -45,7 +62,7 @@ async function cachePut(key, val) {
 async function download(onProgress) {
   const res = await fetch("data/laws.bin");
   if (!res.ok) throw new Error("Could not load the acts (" + res.status + ")");
-  const total = +res.headers.get("Content-Length") || 2_006_252;
+  const total = +res.headers.get("Content-Length") || 2_272_429;
   const reader = res.body.getReader();
   const parts = []; let got = 0;
   for (;;) {
@@ -184,6 +201,7 @@ export function linkLabel(code, num) {
   const k = code + " " + num;
   if (linkCache.has(k)) return linkCache.get(k);
   const c = CODES[code], other = CODES[c.cp];
+  if (!other) return null;
   let v = null;
   if (c.isNew) {
     const olds = [...new Set(oldFor(code, num).map(o => o.num))];
@@ -201,7 +219,7 @@ function withLinks(rows) { return rows.map(r => ({ ...r, link: r.link ?? linkLab
 // ---------------- search ----------------
 
 const STOP = new Set(["the", "of", "a", "an", "and", "or", "to", "in", "by", "for", "on", "is", "section", "sec", "u", "s"]);
-const ACT = String.raw`bnss|bns|ipc|cr\.?\s?p\.?\s?c\.?|crpc|bsa|iea|i\.?e\.?a\.?|evidence\s+act|evidence`;
+const ACT = String.raw`m\.?\s?v\.?\s?act|mva|mv|m\.v\.|bnss|bns|ipc|cr\.?\s?p\.?\s?c\.?|crpc|bsa|iea|i\.?e\.?a\.?|evidence\s+act|evidence`;
 const numRe = new RegExp(String.raw`^(?:(${ACT})\s*)?(?:u\/?s\.?|sec(?:tion)?\.?|s\.)?\s*(\d{1,3}[a-z]{0,2})\s*(?:\(\s*(\d+)\s*\))?(?:\s*(${ACT}))?$`, "i");
 
 /** "BNS 103", "crpc 438", "65B evidence", "318(4)" -> {code|null, num, sub|null} */
@@ -209,7 +227,7 @@ export function parseNumber(s) {
   const m = numRe.exec(s.trim());
   if (!m) return null;
   const name = (m[1] || m[4] || "").toLowerCase().replace(/[.\s]/g, "");
-  const code = !name ? null : name === "crpc" ? "CRPC" : (name === "iea" || name.startsWith("evidence")) ? "IEA" : name.toUpperCase();
+  const code = !name ? null : name.startsWith("mv") ? "MVA" : name === "crpc" ? "CRPC" : (name === "iea" || name.startsWith("evidence")) ? "IEA" : name.toUpperCase();
   return { code, num: m[2].toUpperCase(), sub: m[3] || null };
 }
 
@@ -282,7 +300,7 @@ function wordSearch(s) {
   let rows;
   try {
     rows = q(`SELECT s.code, s.num, s.heading, s.chapter, s.chapter_title, snippet(sections_fts, char(1), char(2), '…', -1, 14), s.repealed, s.tags, coalesce(s.heading_hi, '')
-              FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid WHERE sections_fts MATCH ? LIMIT 800`, [match]);
+              FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid WHERE sections_fts MATCH ? AND s.code IN (${ORDER.map(() => "?").join(",")}) LIMIT 800`, [match, ...ORDER]);
   } catch { rows = []; }
   const ql = s.toLowerCase();
   const scored = rows.filter(r => r[6] !== 1).map(r => {
@@ -295,17 +313,21 @@ function wordSearch(s) {
     if (words.length > 1 && h.includes(words.join(" "))) score += 4;
     const hit = t => t.toLowerCase().split(" ").some(p => words.some(w => p.startsWith(w)));
     const tagHit = tags.find(t => words.every(w => t.toLowerCase().split(" ").some(p => p.startsWith(w)))) ?? tags.find(hit);
-    if (tagHit) score += 15;
+    const fullTag = tags.some(t => words.every(w => t.toLowerCase().split(" ").some(p => p.startsWith(w))));
+    if (tagHit) score += fullTag && r[0] === "MVA" ? 22 : 15;
+    if (r[0] === "MVA" && mvSecs().has(r[1])) score += 6; // the section that fines it before the section that sets the duty
     score -= Math.floor(h.length / 40);
     let snippet = r[5].replace(/\s+/g, " ").trim();
     if (!snippet.includes("\u0001") && tagHit) snippet = "Search word: \u0001" + tagHit + "\u0002";
+    // MV snippets that came from the search-word list read as a jumble: show the one word that matched
+    else if (r[0] === "MVA" && tagHit && r[7].includes(snippet.replace(/[\u0001\u0002…]/g, "").trim().slice(0, 24))) snippet = "Search word: \u0001" + tagHit + "\u0002";
     return { row: { code: r[0], num: r[1], heading, chapter: r[3], chapterTitle: chapterCase(r[4]), snippet }, score };
   });
   const byCode = {};
   for (const code of ORDER) byCode[code] = scored.filter(x => x.row.code === code).sort((a, b) => b.score - a.score || numSort(a.row.num) - numSort(b.row.num));
-  const best = code => byCode[code][0]?.score ?? -99;
+  const best = code => byCode[code]?.[0]?.score ?? -99;
   const fams = [...NEW_CODES].sort((a, b) => Math.max(best(b), best(CODES[b].cp)) - Math.max(best(a), best(CODES[a].cp)));
-  const groups = fams.flatMap(c => [c, CODES[c].cp])
+  const groups = fams.flatMap(c => [c, CODES[c].cp]).filter(Boolean)
     .map(code => byCode[code].length ? { title: groupTitle(code), rows: withLinks(byCode[code].slice(0, 60).map(x => x.row)) } : null)
     .filter(Boolean);
   return { query: s, groups, isNumber: false, words };
@@ -351,3 +373,25 @@ export function subText(p, sub) {
   const to = p.subStarts[i + 1]?.[1] ?? p.paragraphs.length;
   return p.paragraphs.slice(p.subStarts[i][1], to).join("\n");
 }
+
+// ---------------- Motor Vehicles Act: fines and states (website only) ----------------
+
+let mvCache = null;
+function mvLoad() {
+  if (mvCache) return mvCache;
+  const rows = q("SELECT data FROM mv_fines ORDER BY ord").map(r => JSON.parse(r[0]));
+  const states = q("SELECT data FROM mv_states ORDER BY ord").map(r => JSON.parse(r[0]));
+  const amend = q("SELECT num, state, text FROM mv_state_amend").map(r => ({ num: r[0], state: r[1], text: r[2] }));
+  const src = JSON.parse(q("SELECT value FROM mv_meta WHERE key='source'")[0][0]);
+  return (mvCache = { rows, states, amend, src });
+}
+/** Central fine rows for a section, in order: [{id, part, offence, first, repeat, licence, vehicle, jail, ...}] */
+let secs = null;
+const mvSecs = () => secs || (secs = new Set(mvLoad().rows.map(r => r.sec)));
+export const mvFines = num => mvLoad().rows.filter(r => r.sec === num);
+export const mvAllFines = () => mvLoad().rows;
+export const mvStates = () => mvLoad().states;
+export const mvState = code => mvLoad().states.find(s => s.code === code) || mvLoad().states[0];
+export const mvSource = () => mvLoad().src;
+/** State amendments India Code prints under a section, e.g. Rajasthan's to section 192. */
+export const mvAmend = num => mvLoad().amend.filter(a => a.num === num);

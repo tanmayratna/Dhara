@@ -1,8 +1,9 @@
-// Dhara web: search, read, browse, compare and save sections of six criminal law acts.
+// Dhara web: search, read, browse, compare and save sections of six criminal law acts,
+// and (in its own mode) the Motor Vehicles Act with fines by state.
 import * as D from "./db.js";
 import { esc, hasDeva, renderText, diff, diffHtml } from "./reader.js";
 
-const { CODES, ORDER, NEW_CODES, refLabel, numLabel } = D;
+const { CODES, refLabel, numLabel } = D;
 const $ = s => document.querySelector(s);
 const listEl = $("#list"), readEl = $("#read"), qEl = $("#q");
 
@@ -17,6 +18,10 @@ let lang = store.get("lang", "en");      // en | hi | both
 let simpleOpen = store.get("simple", true); // "In simple words" card open
 let glossOn = store.get("gloss", true);     // tap-to-explain legal words
 let query = "";
+let mode = store.get("mode", "crim");     // crim | mv: which acts the site shows
+let mvSt = store.get("mvState", "IN");   // state/UT whose fine amounts are shown; IN = central Act
+D.setMode(mode);
+const inMode = r => D.ORDER.includes(r.code);
 let lastList = "home";
 let lastWords = [];
 
@@ -44,7 +49,7 @@ function route(h = location.hash.slice(1)) {
   if ((m = /^cmp-([a-z]+)-(\w+?)-([a-z]+)-(\w+?)(?:-(\d+))?$/.exec(h))) return { v: "cmp", old: { code: m[1].toUpperCase(), num: m[2].toUpperCase() }, nw: { code: m[3].toUpperCase(), num: m[4].toUpperCase(), sub: m[5] || null } };
   if ((m = /^act-([a-z]+)$/.exec(h)) && CODES[m[1].toUpperCase()]) return { v: "act", code: m[1].toUpperCase() };
   if ((m = /^ch-([a-z]+)-([a-z]+)$/.exec(h)) && CODES[m[1].toUpperCase()]) return { v: "ch", code: m[1].toUpperCase(), ch: m[2].toUpperCase() };
-  if (["browse", "saved", "results", "recent", "about", "glossary"].includes(h)) return { v: h };
+  if (["browse", "saved", "results", "recent", "about", "glossary", "fines"].includes(h)) return { v: h };
   return { v: "home" };
 }
 
@@ -53,6 +58,7 @@ const tag = (code, num, sub) => `<span class="tag t-${code}${CODES[code].isNew ?
 const snip = s => esc(s).replace(/\u0001/g, "<b>").replace(/\u0002/g, "</b>");
 
 function card(r) {
+  if (r.code === "MVA" && !r.link) r = { ...r, link: fineSummary(r.num) };
   const cap = r.snippet ? snip(r.snippet) : `Chapter ${esc(r.chapter)} · ${esc(r.chapterTitle)}`;
   return `<a class="card" href="${href.sec(r)}">
     <span class="row1">${tag(r.code, r.num, r.sub)}${r.link ? `<span class="lk">${esc(r.link)}</span>` : ""}</span>
@@ -60,14 +66,18 @@ function card(r) {
 }
 
 function actTiles() {
-  return NEW_CODES.map(n => `<section class="fam"><h3>${CODES[n].family}</h3>
+  if (mode === "mv") return `<section class="fam"><h3>Motor vehicles</h3>
+    <a class="act" href="${href.act("MVA")}"><span class="tile t-MVA">MV</span><span><span class="h">${esc(CODES.MVA.title)}</span><span class="cap">${esc(CODES.MVA.since)} · ${D.sectionCount("MVA")} sections</span></span></a>
+    <a class="act" href="#fines"><span class="tile t-MVA">₹</span><span><span class="h">Fine chart</span><span class="cap">${D.mvAllFines().length} offences · first and repeat · ${esc(stName())}</span></span></a></section>`;
+  return D.NEW_CODES.map(n => `<section class="fam"><h3>${CODES[n].family}</h3>
     ${[n, CODES[n].cp].map(c => `<a class="act" href="${href.act(c)}"><span class="tile t-${c}${CODES[c].isNew ? "" : " old"}">${esc(CODES[c].label)}</span>
       <span><span class="h">${esc(CODES[c].title)}</span><span class="cap">${esc(CODES[c].since)} · ${D.sectionCount(c)} sections</span></span></a>`).join("")}</section>`).join("");
 }
 
 // ---------------- list pane views ----------------
 function viewHome() {
-  const rec = recent.slice(0, 8).map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
+  if (mode === "mv") return viewHomeMv();
+  const rec = recent.filter(inMode).slice(0, 8).map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
   return `<div class="hero">
       <h1>Six criminal law acts, searchable on any device</h1>
       <p>BNS, BNSS and BSA with the IPC, CrPC and Evidence Act they replaced. Type a number like 302 or CrPC 438, or a word like cheating, bail or FIR. Old sections show their new number.</p>
@@ -87,17 +97,20 @@ function viewResults() {
   if (filter && !codesIn.includes(filter)) filter = null;
   const groups = filter ? res.groups.map(g => ({ ...g, rows: g.rows.filter(r => r.code === filter) })).filter(g => g.rows.length) : res.groups;
   const total = groups.reduce((a, g) => a + g.rows.length, 0);
+  const cross = crossResults(res);
   if (!res.groups.length) {
+    if (cross) return crossBlock(cross, true);
     return res.isNumber
-      ? `<div class="empty"><h2>No section ${esc(res.number)} in the bundled acts</h2><p>${ORDER.map(c => `${CODES[c].label} ${D.sectionCount(c)}`).join(", ")} sections. Check the number, or try a word like theft, bail or FIR.</p></div>`
-      : `<div class="empty"><h2>Nothing found for “${esc(query)}”</h2><p>Try fewer words, another spelling, or the section number. Search covers headings, the full text, and everyday words like dhokha, zamanat or हत्या.</p></div>`;
+      ? `<div class="empty"><h2>No section ${esc(res.number)} in the bundled acts</h2><p>${D.ORDER.map(c => `${CODES[c].label} ${D.sectionCount(c)}`).join(", ")} sections. Check the number, or try a word like theft, bail or FIR.</p></div>`
+      : `<div class="empty"><h2>Nothing found for “${esc(query)}”</h2><p>Try fewer words, another spelling, or the section number. Search covers headings, the full text, and everyday words like ${mode === "mv" ? "helmet, bina licence or शराब" : "dhokha, zamanat or हत्या"}.</p>${otherModeHint()}</div>`;
   }
-  return `${codesIn.length > 1 ? `<div class="chips filt"><button class="chip${filter ? "" : " on"}" data-f="">All</button>${ORDER.filter(c => codesIn.includes(c)).map(c => `<button class="chip${filter === c ? " on" : ""}" data-f="${c}">${CODES[c].label}</button>`).join("")}</div>` : ""}
+  return `${codesIn.length > 1 ? `<div class="chips filt"><button class="chip${filter ? "" : " on"}" data-f="">All</button>${D.ORDER.filter(c => codesIn.includes(c)).map(c => `<button class="chip${filter === c ? " on" : ""}" data-f="${c}">${CODES[c].label}</button>`).join("")}</div>` : ""}
     <p class="meta">${total} ${total === 1 ? "match" : "matches"} for ${res.isNumber ? esc(res.number) + " · old and new numbers kept apart" : "“" + esc(query) + "”"}</p>
-    ${groups.map(g => `<h2 class="lbl">${esc(g.title)}</h2><div class="cards">${g.rows.map(card).join("")}</div>`).join("")}`;
+    ${groups.map(g => `<h2 class="lbl">${esc(g.title)}</h2><div class="cards">${g.rows.map(card).join("")}</div>`).join("")}
+    ${cross && !res.isNumber ? crossBlock(cross, false) : ""}`;
 }
 
-function viewBrowse() { return `<h1 class="t">Browse</h1>${actTiles()}<a class="act gl-link" href="#glossary"><span class="tile">Aa</span><span><span class="h">Legal words in plain English</span><span class="cap">${D.glossary().length} terms like cognizable, bail, charge-sheet</span></span></a>`; }
+function viewBrowse() { if (mode === "mv") return `<h1 class="t">Browse</h1>${actTiles()}`; return `<h1 class="t">Browse</h1>${actTiles()}<a class="act gl-link" href="#glossary"><span class="tile">Aa</span><span><span class="h">Legal words in plain English</span><span class="cap">${D.glossary().length} terms like cognizable, bail, charge-sheet</span></span></a>`; }
 
 function viewGlossary() {
   const g = D.glossary();
@@ -106,12 +119,13 @@ function viewGlossary() {
 }
 
 function viewRecent() {
-  const rows = recent.map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
+  const rows = recent.filter(inMode).map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
   return `<h1 class="t">Recently viewed</h1><p class="meta">The last 30 sections you opened, in this browser.</p>
     ${rows ? `<div class="cards">${rows}</div>` : `<div class="empty"><p>Nothing yet. Sections you open show up here.</p></div>`}`;
 }
 
 function viewAbout() {
+  if (mode === "mv") return viewAboutMv();
   return `<h1 class="t">About the source</h1>
   <div class="about">
     <p>Section text is taken from the official PDFs on India Code of the Bharatiya Nyaya Sanhita, 2023, the Bharatiya Nagarik Suraksha Sanhita, 2023 and the Bharatiya Sakshya Adhiniyam, 2023, and of the Indian Penal Code, 1860, the Code of Criminal Procedure, 1973 and the Indian Evidence Act, 1872 as they stood when replaced. State amendments are left out.</p>
@@ -137,13 +151,13 @@ function viewChapter(code, chapter) {
   const rows = D.chapterSections(code, chapter);
   return `<a class="back" href="${href.act(code)}">← ${esc(c.label)} chapters</a>
     <p class="meta">${esc(c.short)} · Chapter ${esc(chapter)}</p><h1 class="t">${esc(ch?.title || "")}</h1>
-    <p class="meta">${c.isNew ? "Old" : "New"} ${esc(CODES[c.cp].label)} numbers shown under each</p>
+    ${c.cp ? `<p class="meta">${c.isNew ? "Old" : "New"} ${esc(CODES[c.cp].label)} numbers shown under each</p>` : c.mv ? `<p class="meta">Fine for ${esc(stName())} shown under each</p>` : ""}
     <div class="list">${rows.map(r => `<a class="li" href="${href.sec(r)}"><span class="no mono">${esc(r.num)}</span>
-      <span><span class="h">${esc(r.heading)}</span>${r.link ? `<span class="cap">${esc(r.link)}</span>` : ""}</span></a>`).join("")}</div>`;
+      <span><span class="h">${esc(r.heading)}</span>${(r.link || (c.mv && fineSummary(r.num))) ? `<span class="cap">${esc(r.link || fineSummary(r.num))}</span>` : ""}</span></a>`).join("")}</div>`;
 }
 
 function viewSaved() {
-  const rows = saved.map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
+  const rows = saved.filter(inMode).map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
   return `<h1 class="t">Saved sections</h1><p class="meta">Kept in this browser only. Clearing site data removes them.</p>
     ${rows ? `<div class="cards">${rows}</div>` : `<div class="empty"><p>Nothing saved yet. Open a section and press Save.</p></div>`}`;
 }
@@ -268,7 +282,7 @@ function viewSection(ref) {
   const c = CODES[sec.code], parsed = D.parse(sec);
   const hiParsed = sec.textHi ? D.parseHindi(sec.textHi) : null;
   const mode = hiParsed ? lang : "en";
-  const earlier = c.isNew ? D.oldFor(sec.code, sec.num) : [];
+  const earlier = c.isNew && c.cp ? D.oldFor(sec.code, sec.num) : [];
   const olds = [...new Set(earlier.map(e => e.num))];
   const pick = earlier.find(e => e.sub === ref.sub) || earlier[0];
   const f = c.isNew ? null : D.fate(sec.code, sec.num);
@@ -290,16 +304,15 @@ function viewSection(ref) {
   readEl.dataset.copyClause = ref.sub ? citation({ ...sec, sub: ref.sub }) + "\n\n" + (D.subText(parsed, ref.sub) || "") : "";
   return `<div class="sticky"><a class="x" href="#${lastList}" aria-label="Back to the list">←</a><span class="pill mono" id="stk">${esc(refLabel({ code: sec.code, num: sec.num }))} · ${esc(sec.heading.length > 28 ? sec.heading.slice(0, 26) + "…" : sec.heading)}</span></div>
     <article class="sec">
-      ${c.isNew ? "" : fateBanner(sec)}
+      ${c.isNew ? "" : fateBanner(sec)}${c.mv ? stateBanner(sec) : ""}
       <p class="meta"${hasDeva(chapT) ? ' lang="hi"' : ""}>${esc(c.short)} · ${mode === "hi" ? "अध्याय" : "Chapter"} ${esc(sec.chapter)} · ${esc(chapT)}</p>
       <div class="hrow">${tag(sec.code, sec.num)}${hiParsed ? `<div class="seg" role="group" aria-label="Language">${[["en", "English"], ["hi", "हिंदी"], ["both", "दोनों"]].map(([k, l]) => `<button class="${mode === k ? "on" : ""}" data-lang="${k}">${l}</button>`).join("")}</div>` : ""}</div>
       <h1 class="sh"${hasDeva(heading) ? ' lang="hi"' : ""}>${esc(heading)}</h1>
       ${olds.length ? `<a class="earlier" href="${cmp}">Earlier <b class="c-${c.cp}">${esc(CODES[c.cp].label)} ${esc(olds.join(", "))}${earlier.every(e => e.official) ? "" : " ≈"}</b> ›</a><p class="srcl ok">${earlier.every(e => e.official) ? "✓ Official NCRB comparison table" : "≈ some links matched by wording; the rest are from the official table"}</p>` : ""}
       ${D.isNewSection(sec.code, sec.num) && !olds.length ? `<p class="srcl">New in ${esc(c.label)} · no earlier section</p>` : ""}
-      ${simpleCard(sec, D.classification(sec.code, sec.num), ref.sub)}
-      ${glance(sec.code, sec.num, D.classification(sec.code, sec.num), ref.sub)}
-      ${chips}${text}
-      <p class="foot">Official text from India Code. Not legal advice: check the gazette before relying on it in court.${mode !== "hi" ? ` <button type="button" class="lnk" data-act="gloss">${glossOn ? "Hide" : "Show"} word explanations</button>` : ""}</p>
+      ${c.mv ? finePanel(sec) : simpleCard(sec, D.classification(sec.code, sec.num), ref.sub) + glance(sec.code, sec.num, D.classification(sec.code, sec.num), ref.sub)}
+      ${chips}${text}${c.mv ? amendNote(sec) : ""}
+      <p class="foot">Official text from India Code${c.mv ? ", as on 15 August 2026" : ""}. Not legal advice: check the gazette before relying on it in court.${mode !== "hi" ? ` <button type="button" class="lnk" data-act="gloss">${glossOn ? "Hide" : "Show"} word explanations</button>` : ""}</p>
     </article>
     <div class="bar">
       <button class="btn pri" data-act="copy">Copy</button>
@@ -339,15 +352,197 @@ function viewCompare(old, nw) {
     <div class="bar"><button class="btn pri" data-copy="both">Copy both citations</button><span class="sp"></span><a class="btn" href="${href.sec(nw)}">Open ${esc(nl)} →</a></div>`;
 }
 
+
+// ---------------- Motor Vehicles Act mode ----------------
+const MV_CHIPS = ["194D", "over speeding", "helmet", "bina licence", "drunk driving", "no insurance", "red light", "शराब"];
+// sections that set a duty, and the section that fines breaking it
+const DUTY = { "3": "181", "4": "181", "5": "180", "39": "192", "56": "192", "66": "192A", "112": "183", "113": "194", "114": "194", "115": "194",
+  "118": "177A", "128": "194C", "129": "194D", "132": "187", "133": "187", "134": "187", "146": "196", "41": "192B", "62A": "182B", "93": "193" };
+
+function setMode(m, go) {
+  mode = m; D.setMode(m); store.set("mode", m);
+  document.body.classList.toggle("mv", m === "mv");
+  qEl.placeholder = m === "mv" ? "Search 194D, helmet, bina licence or शराब" : "Search 302, CrPC 438, bail or cheating";
+  $(".short").innerHTML = m === "mv" ? `<a href="#act-mva">Browse MV Act</a><a href="#fines">Fine chart</a><button type="button" data-act="state">${esc(stShort())}</button><a href="#recent">Recent</a>`
+    : `<a href="#act-bns">Browse BNS</a><a href="#act-bnss">Browse BNSS</a><a href="#act-bsa">Browse BSA</a><a href="#recent">Recent</a>`;
+  $("#dsub").textContent = m === "mv" ? "Works offline · Motor Vehicles Act" : "Works offline · 6 criminal law acts";
+  for (const b of document.querySelectorAll("[data-mode]")) { b.classList.toggle("on", b.dataset.mode === m); b.setAttribute("aria-pressed", String(b.dataset.mode === m)); }
+  if (go) {
+    query = ""; qEl.value = ""; filter = null;
+    try { sessionStorage.setItem("dhara.q", ""); } catch { }
+    if (location.hash && location.hash !== "#home") location.hash = "home"; else render();
+  }
+}
+
+const stName = () => D.mvState(mvSt).name;
+const srcDate = st => /^\d{4}-\d\d-\d\d$/.test(st.source.date) ? fmtDate(st.source.date) : "date not printed";
+const stShort = () => mvSt === "IN" ? "Central Act" : D.mvState(mvSt).name;
+
+/** What the chosen state says for one central fine row. */
+function stateRow(row) {
+  const st = D.mvState(mvSt);
+  if (st.status === "central") return { st, kind: "central" };
+  if (st.status !== "verified") return { st, kind: "unverified" };
+  const x = st.rows[row.id];
+  if (!x) return { st, kind: "missing" };
+  const same = x.first === row.first && x.repeat === row.repeat;
+  return { st, kind: same ? "same" : "differs", x };
+}
+const yearOf = s => +((/\b(19|20)\d\d\b/.exec(s || "") || [0])[0]);
+const olderThan2026 = st => st.source && (yearOf(st.source.date) < 2026 || /^2026-0([1-7]|8-0|8-1[0-4])/.test(st.source.date));
+
+function fineSummary(num) {
+  const rows = D.mvFines(num);
+  if (!rows.length) return DUTY[num] ? `Fine under section ${DUTY[num]}` : null;
+  const r = rows[0], s = stateRow(r);
+  const amt = s.kind === "differs" ? s.x.first : r.first;
+  const short = amt.length > 46 ? amt.slice(0, 44) + "…" : amt;
+  return (rows.length > 1 ? `${rows.length} offences · ` : "") + short + (s.kind === "differs" ? ` · ${s.st.name}` : "");
+}
+
+function stateNote(row) {
+  const s = stateRow(row), st = s.st, nm = esc(st.name);
+  const srcLink = st.source ? `<a href="${esc(st.source.url)}" target="_blank" rel="noopener">${esc(st.source.kind)}</a>` : "";
+  const old = row.c26 && olderThan2026(st) ? `<p class="old">The Act's amount for this offence changed on 15 August 2026. ${nm}'s source is older, so it may still show the earlier amount.</p>` : "";
+  if (s.kind === "central") return "";
+  if (s.kind === "unverified") return `<div class="stn un"><p class="sh2">${nm}: not verified</p><p>No official ${nm} notification could be checked, so these are the central Act's amounts. ${nm} may charge a different compounding amount.</p>${st.lead ? `<p class="lead">${esc(st.lead)}</p>` : ""}</div>`;
+  if (s.kind === "missing") return `<div class="stn"><p class="sh2">${nm}: not in its compounding list</p><p>${nm}'s ${srcLink} does not list this offence, so it is not settled on the spot: the court decides, within the Act's amounts above.</p></div>`;
+  if (s.kind === "same") return `<div class="stn ok"><p class="sh2">✓ ${nm}: same as the central Act</p><p>From ${srcLink}.</p>${old}</div>`;
+  return `<div class="stn diff"><p class="sh2">${nm} differs from the central Act</p>
+    <div class="facts two"><div><p class="k">First offence in ${nm}</p><p>${esc(s.x.first)}</p></div><div><p class="k">Repeat in ${nm}</p><p>${esc(s.x.repeat)}</p></div></div>
+    ${s.x.note ? `<p class="lead">${esc(s.x.note)}</p>` : ""}
+    <p>Compounding amount: what ${nm} lets you pay to settle without going to court. From ${srcLink}.</p>${old}</div>`;
+}
+
+function fineBody(r) {
+  return `<p class="off">${esc(r.offence)}${r.part ? ` <span class="mono">${esc(r.part)}</span>` : ""}</p>${r.hi ? `<p class="hi" lang="hi">${esc(r.hi)}</p>` : ""}
+    <div class="facts two"><div><p class="k">First offence</p><p class="pun">${esc(r.first)}</p></div><div><p class="k">Repeat offence</p><p class="pun">${esc(r.repeat)}</p></div></div>
+    <div class="facts two"><div><p class="k"><i class="dot ${r.licence ? "no" : "ok"}"></i>Licence</p><p>${esc(r.licence || "Not held for this offence")}</p></div>
+      <div><p class="k"><i class="dot ${r.vehicle ? "no" : "ok"}"></i>Vehicle</p><p>${esc(r.vehicle || "Not held for this offence")}</p></div></div>
+    <p class="jl"><b>Jail</b> ${esc(r.jail || "No")}${r.compound ? " · <b>Compoundable</b> under section 200" : ""}</p>
+    ${r.note ? `<p class="lead">${esc(r.note)}</p>` : ""}
+    ${stateNote(r)}`;
+}
+
+function finePanel(sec) {
+  const rows = D.mvFines(sec.num), src = D.mvSource();
+  const st = D.mvState(mvSt);
+  const picker = `<button type="button" class="stbtn" data-act="state" aria-label="Choose state: ${esc(stShort())}">${esc(stShort())}<span aria-hidden="true">▾</span></button>`;
+  if (!rows.length) {
+    const to = DUTY[sec.num];
+    return to ? `<aside class="glance fine" id="fine"><div class="gh"><span>Fine</span>${picker}</div><p class="off">Breaking this section is fined under section ${esc(to)}.</p><div class="btns"><a class="pill" href="${href.sec({ code: "MVA", num: to })}">Open MV ${esc(to)} →</a></div></aside>` : "";
+  }
+  return `<aside class="glance fine" id="fine">
+    <div class="gh"><span>Fine</span>${picker}</div>
+    ${rows.length > 1 ? `<div class="chips g">${rows.map((r, i) => `<button class="chip${i ? "" : " on"}" data-fr="${i}">${esc(r.part || r.sec)}</button>`).join("")}</div>` : ""}
+    ${rows.map((r, i) => `<div class="fr"${i ? " hidden" : ""}>${fineBody(r)}</div>`).join("")}
+    <p class="src"><b>MV Act</b> Central amounts from the ${esc(src.title)} (${esc(src.publisher)}) · checked ${esc(fmtDate(src.checked))}${st.status === "verified" ? ` · ${esc(st.name)} checked ${esc(fmtDate(st.checked))}` : ""}</p>
+  </aside>`;
+}
+
+function stateBanner(sec) {
+  const rows = D.mvFines(sec.num);
+  if (!rows.length || mvSt === "IN") return "";
+  const kinds = rows.map(r => stateRow(r).kind), nm = esc(stName());
+  if (kinds.includes("differs")) return `<a class="stb diff" href="#fine">${nm}'s amount differs from the central Act ↓</a>`;
+  if (kinds[0] === "unverified") return `<a class="stb un" href="#fine">${nm} not verified · central amounts shown ↓</a>`;
+  return "";
+}
+
+function amendNote(sec) {
+  const a = D.mvAmend(sec.num);
+  if (!a.length) return "";
+  return `<details class="amend"${a.some(x => D.mvState(mvSt).name === x.state) ? " open" : ""}><summary>State amendment${a.length > 1 ? "s" : ""} printed by India Code: ${esc([...new Set(a.map(x => x.state))].join(", "))}</summary>
+    ${a.map(x => `<div class="am"><p class="k">${esc(x.state)}</p><p>${esc(x.text)}</p></div>`).join("")}
+    <p class="meta">Applies only in that state. Check whether a later central amendment replaced the words it changes.</p></details>`;
+}
+
+const fmtDate = d => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(d || ""); return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : d; };
+
+function stateSheet() {
+  const all = D.mvStates(), ver = all.filter(s => s.status === "verified");
+  const item = s => `<button type="button" class="sti${s.code === mvSt ? " on" : ""}" data-st="${s.code}"><span>${esc(s.name)}</span><span class="cap">${s.status === "central" ? "Amounts in the Act itself" : s.status === "verified" ? "✓ Verified · " + esc(srcDate(s)) : "Not verified · central amounts shown"}</span></button>`;
+  sheet.innerHTML = `<div class="sh-in st-sheet"><h2 id="sheetT">Show fines for</h2>
+    <p class="meta">States can notify their own compounding amounts. Only ${ver.length} could be checked against an official source.</p>
+    <div class="stl">${item(all[0])}<p class="k">Verified</p>${ver.map(item).join("")}<p class="k">All states</p>${all.filter(s => s.kind === "state").map(item).join("")}<p class="k">Union territories</p>${all.filter(s => s.kind === "ut").map(item).join("")}</div>
+    <button class="btn" data-close>Close</button></div>`;
+  sheet.hidden = scrim.hidden = false;
+  sheet.querySelector(".sti.on")?.scrollIntoView({ block: "center" });
+}
+
+function viewHomeMv() {
+  const rec = recent.filter(inMode).slice(0, 8).map(r => { const s = D.section(r.code, r.num); return s ? card(s) : ""; }).join("");
+  const st = D.mvState(mvSt);
+  return `<div class="hero">
+      <h1>Motor Vehicles Act, searchable on any device</h1>
+      <p>Traffic fines, licences, registration and insurance. Type a section like 194D, or words like over speeding, helmet or bina licence. Each section shows the fine for a first and a repeat offence.</p>
+      <div class="chips">${MV_CHIPS.map(t => `<button class="chip" data-q="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+      <button type="button" class="stcard" data-act="state"><span class="k">Fines shown for</span><span class="h">${esc(st.name)}</span><span class="cap">${st.status === "central" ? "Central Act amounts. Change to see a state's amounts." : st.status === "verified" ? "✓ Checked against " + esc(st.source.kind.toLowerCase()) : "Not verified: central amounts shown"}</span><span class="chg">Change</span></button>
+    </div>
+    ${rec ? `<h2 class="lbl">Recent</h2><div class="cards">${rec}</div>` : ""}
+    <h2 class="lbl">Browse</h2>${actTiles()}`;
+}
+
+function viewFines() {
+  const st = D.mvState(mvSt);
+  const rows = D.mvAllFines();
+  return `<a class="back" href="#browse">← Browse</a><h1 class="t">Fine chart</h1>
+    <p class="meta">Motor Vehicles Act as on 15 August 2026. ${st.status === "verified" ? `Amounts in bold differ in ${esc(st.name)}.` : st.status === "unverified" ? `${esc(st.name)} is not verified: central amounts shown.` : ""}</p>
+    <button type="button" class="stcard sm" data-act="state"><span class="k">Fines shown for</span><span class="h">${esc(st.name)}</span><span class="chg">Change</span></button>
+    <div class="list">${rows.map(r => { const s = stateRow(r), d = s.kind === "differs";
+      return `<a class="li fl" href="${href.sec({ code: "MVA", num: r.sec })}"><span class="no mono">${esc(r.part || r.sec)}</span>
+      <span><span class="h">${esc(r.offence)}</span><span class="cap">${d ? `<b>${esc(s.x.first)}</b>` : esc(r.first)}${(d ? s.x.repeat !== s.x.first : r.repeat !== r.first) ? ` · repeat ${d ? `<b>${esc(s.x.repeat)}</b>` : esc(r.repeat)}` : ""}${r.licence ? " · licence held" : ""}${s.kind === "missing" ? ` · not in ${esc(st.name)}'s list` : ""}</span></span></a>`; }).join("")}</div>`;
+}
+
+function viewAboutMv() {
+  const src = D.mvSource(), ver = D.mvStates().filter(s => s.status === "verified");
+  return `<h1 class="t">About the source</h1>
+  <div class="about">
+    <p>Section text is the Motor Vehicles Act, 1988 (59 of 1988) from the official India Code PDF, as amended up to 15 August 2026, including the Motor Vehicles (Amendment) Act, 2019 and the Jan Vishwas (Amendment of Provisions) Acts of 2023 and 2026. State amendments that India Code prints under a section are shown separately below that section.</p>
+    <p>Fine panels are read from the same text: the amount for a first and a repeat offence, any jail term, and whether the licence or the vehicle can be held (sections 19, 206, 207 and the penalty section itself). Checked ${esc(fmtDate(src.checked))}. Section 199B lets the Centre raise fines by up to 10% a year by notification; no such notification is applied here.</p>
+    <p>States can notify compounding amounts under section 200: what you pay to settle an offence without going to court. Amounts were checked against an official source for ${ver.map(s => `${esc(s.name)} (${esc(s.source.kind.toLowerCase())}, ${esc(srcDate(s))})`).join("; ")}. Every other state and union territory is marked not verified and shows the central Act's amounts.</p>
+    <p>Several state sources are older than 15 August 2026, when the Jan Vishwas Act changed some amounts (for example sections 177, 194F and 196). Such rows are flagged.</p>
+    <p><b>Not legal advice.</b> Check the official text and your state's current notification before relying on an amount.</p>
+  </div>`;
+}
+
+// The other mode's matches for the same query: shown as a suggestion, never a jump.
+function crossResults(res) {
+  if (!query.trim()) return null;
+  const other = mode === "mv" ? "crim" : "mv";
+  let o;
+  try { o = D.searchIn(other, query); } catch { return null; }
+  const rows = o.groups.filter(g => !/^Old sections|is now$/.test(g.title)).flatMap(g => g.rows);
+  if (!rows.length) return null;
+  const seen = new Set();
+  return { other, rows: rows.filter(r => !seen.has(r.code + r.num) && seen.add(r.code + r.num)), total: rows.length };
+}
+function crossBlock(c, empty) {
+  const name = c.other === "mv" ? "Motor Vehicles Act" : "BNS and the criminal law acts";
+  const top = c.rows.slice(0, empty ? 3 : 2);
+  return `<section class="cross${empty ? " big" : ""}">
+    <h2 class="lbl">${empty ? `Not in ${mode === "mv" ? "the Motor Vehicles Act" : "the criminal law acts"}. Found in ${name}` : `Also in ${name}`}</h2>
+    <div class="cards">${top.map(card).join("")}</div>
+    ${c.total > top.length ? `<button type="button" class="btn" data-mode="${c.other}" data-keepq="1">See all ${c.total} in ${c.other === "mv" ? "Motor Vehicles" : "criminal law"} →</button>` : ""}
+  </section>`;
+}
+
+function otherModeHint() {
+  const other = mode === "mv" ? "crim" : "mv";
+  return `<p><button type="button" class="btn" data-mode="${other}">${other === "mv" ? "Search the Motor Vehicles Act instead" : "Search BNS, IPC and the other criminal law acts instead"}</button></p>`;
+}
+
 // ---------------- render ----------------
 function render() {
   const r = route();
+  const rc = r.ref?.code || r.code || r.nw?.code;
+  if (rc && D.modeOf(rc) !== mode) setMode(D.modeOf(rc), false);
   const reading = r.v === "sec" || r.v === "cmp";
   if (!reading) lastList = r.v === "home" && query ? "results" : (location.hash.slice(1) || "home");
   document.body.classList.toggle("reading", reading);
   const lv = reading ? routeOf(lastList) : r;
   listEl.innerHTML = lv.v === "act" ? viewAct(lv.code) : lv.v === "ch" ? viewChapter(lv.code, lv.ch) : lv.v === "browse" ? viewBrowse()
-    : lv.v === "saved" ? viewSaved() : lv.v === "recent" ? viewRecent() : lv.v === "about" ? viewAbout() : lv.v === "glossary" ? viewGlossary()
+    : lv.v === "fines" ? viewFines() : lv.v === "saved" ? viewSaved() : lv.v === "recent" ? viewRecent() : lv.v === "about" ? viewAbout() : lv.v === "glossary" ? viewGlossary()
     : (lv.v === "results" || query) ? viewResults() : viewHome();
   document.body.classList.toggle("tab-search", !reading && (lv.v === "home" || lv.v === "results"));
   document.body.classList.toggle("empty-q", !query);
@@ -357,10 +552,10 @@ function render() {
     readEl.innerHTML = r.v === "sec" ? viewSection(r.ref) : viewCompare(r.old, r.nw);
     readEl.scrollTop = 0; scrollTo(0, 0);
     if (r.v === "sec" && r.ref.sub) document.getElementById("sub-" + r.ref.sub)?.scrollIntoView({ block: "center" });
-    document.title = (r.v === "sec" ? refLabel(r.ref) : refLabel(r.old) + " → " + refLabel(r.nw)) + " · Dhara";
+    document.title = (r.v === "sec" ? (r.ref.code === "MVA" ? "MV Act " + numLabel(r.ref) : refLabel(r.ref)) : refLabel(r.old) + " → " + refLabel(r.nw)) + " · Dhara";
   } else {
     readEl.innerHTML = `<div class="blank"><p>Pick a section to read it here.</p></div>`;
-    document.title = "Dhara";
+    document.title = mode === "mv" ? "Motor Vehicles Act · Dhara" : "Dhara";
   }
 }
 const routeOf = name => route(name);
@@ -377,7 +572,8 @@ async function copy(text, done) {
 // ---------------- drawer ----------------
 const drawer = $("#drawer"), scrim = $("#scrim");
 function openDrawer() {
-  $("#savedCount").textContent = saved.length ? String(saved.length) : "";
+  const n = saved.filter(inMode).length;
+  $("#savedCount").textContent = n ? String(n) : "";
   drawer.hidden = scrim.hidden = false;
   requestAnimationFrame(() => document.body.classList.add("drawer"));
   $("#menu").setAttribute("aria-expanded", "true");
@@ -462,6 +658,13 @@ document.addEventListener("click", e => {
   const t = e.target.closest("button,a");
   if (!t) return;
   if (t.classList.contains("install")) { install(); return; }
+  if (t.dataset.mode) { closeDrawer(); if (t.dataset.mode !== mode) { if (t.dataset.keepq) { setMode(t.dataset.mode, false); filter = null; lastList = "results"; history.replaceState(null, "", "#results"); render(); } else setMode(t.dataset.mode, true); } else if (/^#(s|act|ch|cmp)-/.test(location.hash)) location.hash = "home"; return; }
+  if (t.dataset.act === "state") { stateSheet(); return; }
+  if (t.dataset.st) { mvSt = t.dataset.st; store.set("mvState", mvSt); sheet.hidden = true; scrim.hidden = drawer.hidden; render(); toast(`Fines for ${stName()}`); return; }
+  if (t.dataset.fr != null) {
+    const box = t.closest(".fine"); box.querySelectorAll("[data-fr]").forEach(b => b.classList.toggle("on", b === t));
+    box.querySelectorAll(".fr").forEach((el, i) => el.hidden = i !== +t.dataset.fr); return;
+  }
   if (t.dataset.gl != null) { glossSheet(+t.dataset.gl); return; }
   if (t.dataset.act === "gloss") { glossOn = !glossOn; store.set("gloss", glossOn); render(); return; }
   if (t.dataset.q != null) { qEl.value = t.dataset.q; query = t.dataset.q; filter = null; lastList = "results"; history.replaceState(null, "", "#results"); render(); return; }
@@ -519,6 +722,7 @@ try {
   try { query = sessionStorage.getItem("dhara.q") || ""; } catch { }
   qEl.value = query;
   document.body.classList.remove("loading");
+  setMode(mode, false);
   showInstall();
   render();
 } catch (err) {

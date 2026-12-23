@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Dhara</title>
 <meta name="claude:search" content="Dhara is a bare-act reader for Indian criminal law: search and read the BNS, BNSS and BSA alongside the IPC, CrPC and Indian Evidence Act they replaced. Type a section number or an everyday word to find sections, see old-to-new section links, punishment and bail panels, and compare old and new text side by side. Clean black-and-white reading layout with coloured act tags, like a legal research tool or bare act app.">
-<meta name="description" content="Search and read BNS, BNSS, BSA, IPC, CrPC and the Evidence Act. Old sections show their new numbers. Works offline after the first visit.">
+<meta name="description" content="Search and read BNS, BNSS, BSA, IPC, CrPC and the Evidence Act, and the Motor Vehicles Act with fines by state. Old sections show their new numbers. Works offline after the first visit.">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
@@ -36,12 +36,17 @@
       <div class="crow m"><span><i class="live"></i>Works offline</span><button type="submit" class="go" aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/></svg></button></div>
     </div>
   </form>
+  <div class="modes d" role="group" aria-label="Which law"><button type="button" data-mode="crim" class="on" aria-pressed="true">Criminal law</button><button type="button" data-mode="mv" aria-pressed="false">Motor Vehicles</button></div>
   <nav><a href="#home">Search</a><a href="#browse">Browse</a><a href="#saved" class="d">Saved</a></nav>
   <a id="savedBtn" class="ib m" href="#saved" aria-label="Saved sections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-3.5L7 20z"/></svg></a>
 </header>
 <div id="scrim" hidden></div>
 <aside id="drawer" aria-label="Menu" hidden>
-  <div class="dh"><img src="icon.svg" alt="" width="44" height="44"><div><b>Dhara</b><span><i class="live"></i>Works offline · 6 criminal law acts</span></div></div>
+  <div class="dh"><img src="icon.svg" alt="" width="44" height="44"><div><b>Dhara</b><span><i class="live"></i><span id="dsub">Works offline · 6 criminal law acts</span></span></div></div>
+  <p class="dk">Acts</p>
+  <button type="button" class="dl dm" data-mode="crim" aria-pressed="true"><span class="tile t-BNS">BNS</span><span>Criminal law<span>BNS, BNSS, BSA with IPC, CrPC, Evidence Act</span></span></button>
+  <button type="button" class="dl dm" data-mode="mv" aria-pressed="false"><span class="tile t-MVA">MV</span><span>Motor Vehicles<span>MV Act 1988 · fines by state</span></span></button>
+  <p class="dk">This browser</p>
   <a href="#saved" class="dl">Saved sections<span id="savedCount"></span></a>
   <a href="#recent" class="dl">Recently viewed</a>
   <a href="#browse" class="dl">Browse the acts</a>
