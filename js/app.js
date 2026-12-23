@@ -1,7 +1,8 @@
 // Dhara web: search, read, browse, compare and save sections of six criminal law acts,
 // and (in its own mode) the Motor Vehicles Act with fines by state.
-import * as D from "./db.js?v=10";
-import { esc, hasDeva, renderText, diff, diffHtml } from "./reader.js?v=10";
+import * as D from "./db.js?v=11";
+import { esc, hasDeva, renderText, diff, diffHtml } from "./reader.js?v=11";
+import { punishmentHi, courtHi } from "./hindi.js?v=11";
 
 const { CODES, refLabel, numLabel } = D;
 const $ = s => document.querySelector(s);
@@ -15,7 +16,8 @@ const store = {
 };
 let saved = store.get("saved", []);      // [{code,num,sub,t}]
 let recent = store.get("recent", []);    // [{code,num,t}]
-let lang = store.get("lang", "en");      // en | hi | both | simple: how a section is read
+let lang = store.get("lang", "en");      // en | hi | simple: how a section is read
+if (lang === "both") lang = "hi";
 let glossOn = store.get("gloss", true);     // tap-to-explain legal words
 let query = "";
 let mode = store.get("mode", "crim");     // crim | mv: which acts the site shows
@@ -165,20 +167,29 @@ function viewSaved() {
 }
 
 // ---------------- reader pane ----------------
-const glanceBody = r => `${r.offence ? `<p class="off">${esc(r.offence)}</p>` : ""}
-    <p class="pun">${esc(r.punishment)}</p>
-    <div class="facts"><div><p class="k"><i class="dot ${r.bailable ? "ok" : "no"}"></i>Bail</p><p class="${r.bailable ? "ok" : "no"}">${r.bailable ? "Bailable" : "Non-bailable"}</p></div>
-      <div><p class="k">Arrest</p><p>${r.cognizable ? "Cognizable" : "Non-cognizable"}</p></div>
-      <div><p class="k">Trial</p><p>${esc(r.court)}</p></div></div>`;
+// short names for rows that share a clause number but differ in facts, and often in bail
+const CASES = [[/^Second or subsequent/, "Repeat offence", "दोबारा"], [/less than 5,000 rupees/, "Under ₹5,000", "₹5,000 से कम"], [/registered medical/, "Doctor", "डॉक्टर"], [/^If such act causes hurt/, "If hurt", "चोट लगे"],
+  [/^If act be done with knowledge/, "Without intention", "इरादा न हो"], [/^If robbery committed on highway/, "Highway at night", "रात में हाईवे"], [/^If the offence (?:be|is) theft/, "If theft", "चोरी के लिए"], [/^If offence be committed/, "If committed", "अपराध हो जाए"],
+  [/^In a case where declaration/, "Proclaimed offender", "घोषित अपराधी"], [/^If by clerk/, "Clerk or employee", "क्लर्क या कर्मचारी"], [/^When the valuable security/, "Government note", "सरकारी नोट"], [/^If the document is one/, "Section 338 document", "धारा 338 का कागज़"], [/^If not committed/, "If no riot", "दंगा न हो"], [/against the President, the Vice/, "President, Minister", "राष्ट्रपति, मंत्री"]];
+const caseName = (r, hi) => CASES.find(c => c[0].test(r.offence || ""))?.[hi ? 2 : 1];
+function glanceBody(r, hi) {
+  const ph = hi && punishmentHi(r.punishment), ch = hi && courtHi(r.court), en = hi ? ' lang="en"' : "";
+  const court = [...new Set(r.court.split(". "))].join(", ");
+  return `${r.offence && !hi ? `<p class="off">${esc(r.offence)}</p>` : ""}
+    <p class="pun"${ph ? "" : en}>${esc(ph || r.punishment)}</p>
+    <div class="facts"><div><p class="k">${hi ? "ज़मानत" : "Bail"}</p><p class="${r.bailable ? "ok" : "no"}">${hi ? (r.bailable ? "ज़मानती" : "गैर-ज़मानती") : r.bailable ? "Bailable" : "Non-bailable"}</p></div>
+      <div><p class="k">${hi ? "गिरफ़्तारी" : "Arrest"}</p><p>${hi ? (r.cognizable ? "बिना वारंट हो सकती है" : "वारंट ज़रूरी") : r.cognizable ? "Cognizable" : "Non-cognizable"}</p></div>
+      <div><p class="k">${hi ? "मुकदमा" : "Trial"}</p><p${ch ? "" : en}>${esc(ch || court)}</p></div></div>`;
+}
 
-function glance(code, num, rows, sub) {
+function glance(code, num, rows, sub, hi) {
   if (!rows.length) return "";
   let k = rows.findIndex(r => r.sub === sub); if (k < 0) k = 0;
-  const lbl = (r, i) => ((i === 0 ? num : "") + (r.sub ? `(${r.sub})` : "") + (r.clause ? `(${r.clause})` : "")) || String(i + 1);
-  return `<section class="glance" aria-label="Punishment and bail" data-rows='${esc(JSON.stringify(rows))}'>
-    <div class="gh"><h2>Punishment</h2></div>
-    ${rows.length > 1 ? `<div class="chips g" role="group" aria-label="Part of the section">${rows.map((r, i) => `<button type="button" class="chip${i === k ? " on" : ""}" aria-pressed="${i === k}" data-g="${i}">${esc(lbl(r, i))}</button>`).join("")}</div>` : ""}
-    <div class="gb">${glanceBody(rows[k])}</div>
+  const lbl = (r, i) => caseName(r, hi) || ((i === 0 ? num : "") + (r.sub ? `(${r.sub})` : "") + (r.clause ? `(${r.clause})` : "")) || String(i + 1);
+  return `<section class="glance"${hi ? ' lang="hi"' : ""} aria-label="${hi ? "सज़ा और ज़मानत" : "Punishment and bail"}" data-hi="${hi ? 1 : ""}" data-rows='${esc(JSON.stringify(rows))}'>
+    <div class="gh"><h2>${hi ? "सज़ा" : "Punishment"}</h2></div>
+    ${rows.length > 1 ? `<div class="chips g" role="group" aria-label="${hi ? "कौन सा मामला" : "Part of the section"}">${rows.map((r, i) => `<button type="button" class="chip${i === k ? " on" : ""}" aria-pressed="${i === k}" data-g="${i}">${esc(lbl(r, i))}</button>`).join("")}</div>` : ""}
+    <div class="gb">${glanceBody(rows[k], hi)}</div>
   </section>`;
 }
 
@@ -223,8 +234,9 @@ function simpleCard(sec, rows, sub) {
   }
   const row = rows.find(r => r.sub === sub) || rows[0];
   const facts = plainFacts(row, sec.code);
+  if (rows.some(r => r.sub === row.sub && r.clause === row.clause && (r.bailable !== row.bailable || r.cognizable !== row.cognizable))) facts.push(["", "Bail or arrest is different in some cases. See the choices under Punishment."]);
   if (!s && !facts.length) return "";
-  const lbl = row && rows.length > 1 ? ` <span class="for">for ${esc(sec.num + (row.sub ? `(${row.sub})` : "") + (row.clause ? `(${row.clause})` : ""))}</span>` : "";
+  const lbl = row && rows.length > 1 ? ` <span class="for">for ${esc(sec.num + (row.sub ? `(${row.sub})` : "") + (row.clause ? `(${row.clause})` : "") + (caseName(row) ? ", " + caseName(row).toLowerCase() : ""))}</span>` : "";
   return `<div class="simple">
     <p class="sl">Simplified, not the law. Check the law text before relying on it.</p>
     <div class="sb">
@@ -236,6 +248,30 @@ function simpleCard(sec, rows, sub) {
       ${facts.length ? `<div class="pf"><p class="k">What it means in practice${lbl}</p><ul>${facts.map(([k, t]) => `<li class="b${k}">${esc(t)}</li>`).join("")}</ul></div>` : ""}
     </div>
   </div>`;
+}
+
+/** Easy Hindi for this section, or for the new section that replaced it. */
+function easyHindi(sec) {
+  const s = D.simpleHi(sec.code, sec.num);
+  if (s) return { s, from: null };
+  if (CODES[sec.code].isNew) return null;
+  const f = D.fate(sec.code, sec.num);
+  if (f.kind === "replaced") for (const n of [...new Set(f.targets.map(t => t.num))]) {
+    const x = D.simpleHi(CODES[sec.code].cp, n); if (x) return { s: x, from: { code: CODES[sec.code].cp, num: n } };
+  }
+  return null;
+}
+function hindiCard(easy, official, open, rows) {
+  const e = easy?.s, from = easy?.from;
+  return `<div class="simple" lang="hi">
+    ${e ? `<p class="sl">आसान भाषा में। यह कानून का मूल पाठ नहीं है।</p><div class="sb">
+      ${from ? `<p class="from">यह <a href="${href.sec(from)}">${esc(CODES[from.code].label)} ${esc(from.num)}</a> के हिसाब से समझाया गया है, जिसने इस धारा की जगह ली। शब्द और सज़ा अलग हो सकते हैं।</p>` : ""}
+      <p class="mean">${esc(e.meaning)}</p>
+      ${e.example ? `<p class="ex"><b>उदाहरण</b> ${esc(e.example)}</p>` : ""}
+      ${e.points.length ? `<ul class="pts">${e.points.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+      ${e.punish && !from && !rows.length ? `<p class="pn"><b>सज़ा</b> ${esc(e.punish)}</p>` : ""}</div>`
+    : `<p class="mean">इस धारा की आसान हिंदी अभी नहीं लिखी गई है।</p>`}
+  </div>${official ? `<details class="offhi"${open ? " open" : ""}><summary class="btn" lang="hi">मूल कानूनी हिंदी देखें</summary>${official}</details>` : ""}`;
 }
 
 // Wrap the first use of each glossary word in the English text, so a tap explains it.
@@ -283,19 +319,20 @@ function viewSection(ref) {
   const hiParsed = sec.textHi ? D.parseHindi(sec.textHi) : null;
   const rows = c.mv ? [] : D.classification(sec.code, sec.num);
   const simple = c.mv ? "" : simpleCard(sec, rows, ref.sub);
-  const mode = lang === "simple" ? (simple ? "simple" : "en") : hiParsed ? lang : "en";
+  const easy = c.mv ? null : easyHindi(sec), hasHi = !!(easy || hiParsed);
+  const mode = lang === "simple" ? (simple ? "simple" : "en") : lang === "hi" && hasHi ? "hi" : "en";
   const earlier = c.isNew && c.cp ? D.oldFor(sec.code, sec.num) : [];
   const olds = [...new Set(earlier.map(e => e.num))];
   const pick = earlier.find(e => e.sub === ref.sub) || earlier[0];
   const f = c.isNew ? null : D.fate(sec.code, sec.num);
   const cmp = pick ? href.cmp({ code: c.cp, num: pick.num }, { code: sec.code, num: sec.num, sub: pick.sub })
     : f?.kind === "replaced" ? href.cmp(sec, f.targets[0]) : null;
-  const heading = mode === "hi" ? sec.headingHi || sec.heading : sec.heading;
+  const heading = mode === "hi" ? easy?.s.title || sec.headingHi || sec.heading : sec.heading;
   const chapT = mode === "hi" ? sec.chapterTitleHi || sec.chapterTitle : sec.chapterTitle;
-  const chips = parsed.subStarts.length > 5 && mode !== "simple" ? `<div class="chips subs" role="group" aria-label="Go to sub-section">${parsed.subStarts.map(([s], i) => `<button type="button" class="chip${ref.sub === s ? " on" : ""}" aria-pressed="${ref.sub === s}" data-sub="${esc(s)}">${i === 0 ? esc(sec.num) : ""}(${esc(s)})</button>`).join("")}</div>` : "";
+  const chips = parsed.subStarts.length > 5 && mode === "en" ? `<div class="chips subs" role="group" aria-label="Go to sub-section">${parsed.subStarts.map(([s], i) => `<button type="button" class="chip${ref.sub === s ? " on" : ""}" aria-pressed="${ref.sub === s}" data-sub="${esc(s)}">${i === 0 ? esc(sec.num) : ""}(${esc(s)})</button>`).join("")}</div>` : "";
   const textEn = `<div class="text">${glossify(renderText(parsed, lastWords, ref.sub))}</div>`;
   const textHi = hiParsed ? `<div class="text hi" lang="hi">${renderText(hiParsed, lastWords, ref.sub)}</div>` : "";
-  const text = mode === "simple" ? simple : mode === "hi" ? textHi : mode === "both" ? textEn + `<h2 class="lbl" lang="hi">हिंदी</h2>` + textHi : textEn;
+  const text = mode === "simple" ? simple : mode === "hi" ? hindiCard(easy, textHi, !!ref.sub, rows) : textEn;
   const both = c.isNew && earlier.length
     ? `Section ${numLabel({ num: sec.num, sub: ref.sub })} ${c.label} (earlier Section${olds.length > 1 ? "s" : ""} ${olds.join(", ")} ${CODES[c.cp].label})`
     : f?.kind === "replaced" ? `Section ${sec.num} ${c.label} (now Section${f.targets.length > 1 ? "s" : ""} ${f.targets.map(numLabel).join(", ")} ${CODES[c.cp].label})` : null;
@@ -304,7 +341,7 @@ function viewSection(ref) {
   readEl.dataset.copyCite = citation({ ...sec, sub: ref.sub });
   readEl.dataset.copyBoth = both || "";
   readEl.dataset.copyClause = ref.sub ? citation({ ...sec, sub: ref.sub }) + "\n\n" + (D.subText(parsed, ref.sub) || "") : "";
-  const views = [["en", hiParsed ? "English" : "Law text"], ...(hiParsed ? [["hi", "हिंदी"], ["both", "दोनों"]] : []), ...(simple ? [["simple", "Simple"]] : [])];
+  const views = [["en", hasHi ? "English" : "Law text"], ...(hasHi ? [["hi", "हिंदी"]] : []), ...(simple ? [["simple", "Simple"]] : [])];
   const on = isSaved(sec), st = c.mv ? D.mvState(mvSt) : null, mvs = c.mv ? D.mvSource() : null;
   const sources = c.mv ? (D.mvFines(sec.num).length ? `Central amounts are from the Act, checked ${fmtDate(mvs.checked)}.${st.status === "verified" ? ` ${st.name} checked ${fmtDate(st.checked)}.` : ""}` : "")
     : [rows.length && (sec.code === "IPC" ? "Punishment, bail and court are from the First Schedule of the CrPC, 1973, cross-checked with the BNSS." : "Punishment, bail and court are from the First Schedule of the BNSS, 2023."),
@@ -327,7 +364,7 @@ function viewSection(ref) {
       <h1 class="sh" tabindex="-1"${hasDeva(heading) ? ' lang="hi"' : ""}>${esc(heading)}</h1>
       ${olds.length ? `<a class="earlier" href="${cmp}">Was ${esc(CODES[c.cp].label)} ${esc(D.compactNums(olds))}${earlier.every(e => e.official) ? "" : " ≈"} · <u>Compare</u></a>` : ""}
       ${D.isNewSection(sec.code, sec.num) && !olds.length ? `<p class="srcl">New in ${esc(c.label)}, no earlier section</p>` : ""}
-      ${c.isNew ? "" : fateBanner(sec)}${c.mv ? finePanel(sec) : glance(sec.code, sec.num, rows, ref.sub)}
+      ${c.isNew ? "" : fateBanner(sec)}${c.mv ? finePanel(sec) : glance(sec.code, sec.num, rows, ref.sub, mode === "hi")}
       ${views.length > 1 ? `<div class="seg views" role="group" aria-label="Read as">${views.map(([k, l]) => `<button type="button" class="${mode === k ? "on" : ""}" aria-pressed="${mode === k}"${hasDeva(l) ? ' lang="hi"' : ""} data-lang="${k}">${l}</button>`).join("")}</div>` : ""}
       ${chips}${text}${c.mv ? amendNote(sec) : ""}
       <div class="foot"><p>Official text from India Code${c.mv ? ", as on 15 August 2026" : ""}. ${esc(sources)} Not legal advice: check the gazette before relying on it in court.</p>
@@ -751,7 +788,7 @@ document.addEventListener("click", e => {
   if (t.dataset.g != null) {
     const box = t.closest(".glance"), rows = JSON.parse(box.dataset.rows), r = rows[+t.dataset.g];
     press(box.querySelectorAll("[data-g]"), t);
-    box.querySelector(".gb").innerHTML = glanceBody(r);
+    box.querySelector(".gb").innerHTML = glanceBody(r, !!box.dataset.hi);
     return;
   }
   if (t.dataset.act === "copy") { copyMenu($("#copymenu").hidden); return; }

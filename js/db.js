@@ -158,6 +158,12 @@ export function simple(code, num) {
   return r ? { meaning: r[0], example: r[1], points: JSON.parse(r[2] || "[]"), punish: r[3] } : null;
 }
 
+/** Easy Hindi for a section, if one is written: {title, meaning, example, points, punish} */
+export function simpleHi(code, num) {
+  const r = q("SELECT title, meaning, example, points, punish FROM simple_hi WHERE code=? AND num=?", [code, num])[0];
+  return r ? { title: r[0], meaning: r[1], example: r[2], points: JSON.parse(r[3] || "[]"), punish: r[4] } : null;
+}
+
 let gloss = null;
 /** Glossary terms, longest phrase first so "anticipatory bail" wins over "bail". */
 export function glossary() {

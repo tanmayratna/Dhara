@@ -408,3 +408,9 @@ button.n:hover,button.n[aria-pressed=true]{color:var(--ink);text-decoration:unde
   .modes.hm button{flex:none;padding:0;border-radius:0;font-size:16px;border-bottom:2px solid transparent;margin-bottom:-1px}
   .modes.hm button.on{background:none;box-shadow:none;border-bottom-color:var(--ink);font-weight:600}}
 @media(pointer:coarse){a.earlier{min-height:44px}.foot .lnk{padding:12px 0}.cc>a{display:inline-block;padding:10px 0}}
+/* easy Hindi, with the official Hindi behind one button */
+.simple[lang=hi]{font-family:var(--deva);letter-spacing:0}.simple[lang=hi] .mean{line-height:1.75}.glance[lang=hi]{font-family:var(--deva);letter-spacing:0}
+.glance[lang=hi] :is(.chip,.facts p,.pun){font-family:var(--deva);letter-spacing:0}
+.offhi{margin-top:20px}.offhi summary{list-style:none;cursor:pointer;font-family:var(--deva)}.offhi summary::-webkit-details-marker{display:none}
+.offhi summary::after{content:"";width:7px;height:7px;margin:-3px 0 0 10px;border:solid var(--ink2);border-width:0 2px 2px 0;transform:rotate(45deg)}.offhi[open] summary::after{transform:rotate(-135deg);margin-top:4px}
+.glance .chips{margin-bottom:12px}.text{overflow-wrap:anywhere}

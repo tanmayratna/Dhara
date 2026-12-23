@@ -1,8 +1,8 @@
 // Offline support when the site is on its own hosting (GitHub Pages, Cloudflare Pages, Netlify).
 // Caches the app shell and fonts; data/laws.bin is also kept in IndexedDB by js/db.js.
 // Bump CACHE when files change, and the ?v= numbers here, in index.html and at the top of js/app.js.
-const CACHE = "dhara-v10";
-const SHELL = ["./", "index.html", "style.css?v=10", "icon.svg", "icons/icon-192.png", "icons/icon-512.png", "manifest.webmanifest", "js/app.js?v=10", "js/db.js?v=10", "js/reader.js?v=10", "js/k.js",
+const CACHE = "dhara-v11";
+const SHELL = ["./", "index.html", "style.css?v=11", "icon.svg", "icons/icon-192.png", "icons/icon-512.png", "manifest.webmanifest", "js/app.js?v=11", "js/db.js?v=11", "js/reader.js?v=11", "js/hindi.js?v=11", "js/k.js",
   "vendor/sql-wasm.js", "vendor/sql-wasm.wasm", "data/laws.bin"];
 
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: "no-cache" })))).then(() => self.skipWaiting())));
