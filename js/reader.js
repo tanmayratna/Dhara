@@ -58,7 +58,7 @@ export function renderText(parsed, words, focusSub) {
     const sel = cur && cur === focusSub ? " sel" : "";
     const data = cur ? ` data-sub="${esc(cur)}"` : "";
     switch (b.kind) {
-      case "clause": return `<p class="p cl${sel}"${id}${data}${lang}><span class="n">${esc(b.num)}</span>${marked(b.text, words)}</p>`;
+      case "clause": return `<p class="p cl${sel}"${id}${data}${lang}>${subAt.has(b.i) ? `<button type="button" class="n" data-sub="${esc(cur)}" aria-pressed="${!!sel}" aria-label="Select clause ${esc(cur)}">${esc(b.num)}</button>` : `<span class="n">${esc(b.num)}</span>`}${marked(b.text, words)}</p>`;
       case "item": return `<p class="p it${sel}"${data}${lang}><span class="n">${esc(b.num)}</span>${marked(b.text, words)}</p>`;
       case "expl": return `<div class="p ex${sel}"${data}${lang}><span class="lb">${esc(b.label)}</span><p>${marked(b.text, words)}</p></div>`;
       case "exc": return `<div class="p xc${sel}"${data}${lang}><span class="lb">${esc(b.label)}</span><p>${marked(b.text, words)}</p></div>`;

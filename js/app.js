@@ -1,7 +1,7 @@
 // Dhara web: search, read, browse, compare and save sections of six criminal law acts,
 // and (in its own mode) the Motor Vehicles Act with fines by state.
-import * as D from "./db.js?v=9";
-import { esc, hasDeva, renderText, diff, diffHtml } from "./reader.js?v=9";
+import * as D from "./db.js?v=10";
+import { esc, hasDeva, renderText, diff, diffHtml } from "./reader.js?v=10";
 
 const { CODES, refLabel, numLabel } = D;
 const $ = s => document.querySelector(s);
@@ -15,8 +15,7 @@ const store = {
 };
 let saved = store.get("saved", []);      // [{code,num,sub,t}]
 let recent = store.get("recent", []);    // [{code,num,t}]
-let lang = store.get("lang", "en");      // en | hi | both
-let simpleOpen = store.get("simple", true); // "In simple words" card open
+let lang = store.get("lang", "en");      // en | hi | both | simple: how a section is read
 let glossOn = store.get("gloss", true);     // tap-to-explain legal words
 let query = "";
 let mode = store.get("mode", "crim");     // crim | mv: which acts the site shows
@@ -61,39 +60,40 @@ const snip = s => esc(s).replace(/\u0001/g, "<b>").replace(/\u0002/g, "</b>");
 
 function card(r) {
   if (r.code === "MVA" && !r.link) r = { ...r, link: fineSummary(r.num) };
-  const cap = r.snippet ? snip(r.snippet) : `Chapter ${esc(r.chapter)} · ${esc(r.chapterTitle)}`;
-  return `<a class="card" href="${href.sec(r)}">
-    <span class="row1">${tag(r.code, r.num, r.sub)}${r.link ? `<span class="lk">${esc(r.link)}</span>` : ""}</span>
-    <span class="h">${esc(r.heading)}</span><span class="cap">${cap}</span></a>`;
+  // the matching line only earns its place when the heading does not already show the match
+  const h = r.heading.toLowerCase(), more = r.snippet && !lastWords.some(w => h.includes(w)) && !(r.snippet.startsWith("Search word:") && r.snippet.toLowerCase().includes(query.trim().toLowerCase()));
+  return `<a class="card" href="${href.sec(r)}">${tag(r.code, r.num, r.sub)}<span class="cb"><span class="h">${esc(r.heading)}</span>${r.link ? `<span class="cap">${esc(r.link)}</span>` : ""}${more ? `<span class="cap sn">${snip(r.snippet)}</span>` : ""}</span></a>`;
 }
+/** Criminal law | Motor Vehicles, at the top of the home page on phones (wide screens have it in the header). */
+const lawSwitch = () => `<div class="modes hm" role="group" aria-label="Which law">${[["crim", "Criminal law"], ["mv", "Motor Vehicles"]].map(([k, l]) => `<button type="button" data-mode="${k}" class="${mode === k ? "on" : ""}" aria-pressed="${mode === k}">${l}</button>`).join("")}</div>`;
+const recentRows = () => {
+  const rows = recent.filter(inMode).slice(0, 4).map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
+  return rows ? `<h2 class="lbl">Recent</h2><div class="cards">${rows}</div>` : "";
+};
 
 function actTiles() {
-  if (mode === "mv") return `<section class="fam"><h2>Motor vehicles</h2>
-    <a class="act" href="${href.act("MVA")}"><span class="tile t-MVA">MV</span><span><span class="h">${esc(CODES.MVA.title)}</span><span class="cap">${esc(CODES.MVA.since)} · ${D.sectionCount("MVA")} sections</span></span></a>
-    <a class="act" href="#fines"><span class="tile t-MVA">₹</span><span><span class="h">Fine chart</span><span class="cap">${D.mvAllFines().length} offences · first and repeat · ${esc(stName())}</span></span></a></section>`;
-  return D.NEW_CODES.map(n => `<section class="fam"><h2>${CODES[n].family}</h2>
-    ${[n, CODES[n].cp].map(c => `<a class="act" href="${href.act(c)}"><span class="tile t-${c}${CODES[c].isNew ? "" : " old"}">${esc(CODES[c].label)}</span>
-      <span><span class="h">${esc(CODES[c].title)}</span><span class="cap">${esc(CODES[c].since)} · ${D.sectionCount(c)} sections</span></span></a>`).join("")}</section>`).join("");
+  const row = (h, code, title, cap) => `<a class="act" href="${h}"><span class="tile t-${code === "₹" ? "MVA" : code}${CODES[code]?.isNew === false ? " old" : ""}">${code === "₹" ? "₹" : esc(CODES[code].label)}</span><span><span class="h">${esc(title)}</span><span class="cap">${esc(cap)}</span></span></a>`;
+  if (mode === "mv") return `<div class="acts">${row("#fines", "₹", "Fine chart", `${D.mvAllFines().length} offences on one page`)}${row(href.act("MVA"), "MVA", CODES.MVA.title, `${D.sectionCount("MVA")} sections`)}</div>`;
+  const list = cs => `<div class="acts">${cs.map(c => row(href.act(c), c, CODES[c].title, `${CODES[c].family} · ${D.sectionCount(c)} sections`)).join("")}</div>`;
+  return `<h3 class="sub">In force from 1 July 2024</h3>${list(D.NEW_CODES)}<h3 class="sub">Older acts, for earlier cases</h3>${list(D.NEW_CODES.map(n => CODES[n].cp))}`;
 }
 
-// ---------------- list pane views ----------------
 function viewHome() {
   if (mode === "mv") return viewHomeMv();
-  const rec = recent.filter(inMode).slice(0, 8).map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
-  return `<div class="hero">
-      <h1>Six criminal law acts, searchable on any device</h1>
-      <p>BNS, BNSS and BSA with the IPC, CrPC and Evidence Act they replaced. Type a number like 302 or CrPC 438, or a word like cheating, bail or FIR. Old sections show their new number.</p>
-      <div class="chips">${["302", "CrPC 438", "bail", "65B evidence", "dhokha", "हत्या"].map(t => `<button class="chip" data-q="${esc(t)}">${esc(t)}</button>`).join("")}</div>
-      ${canInstall() ? `<button class="btn pri install inl">Install Dhara as an app</button>` : ""}
+  return `${lawSwitch()}<div class="hero">
+      <h1>Find a section</h1>
+      <p>Type a number or an everyday word. Old IPC, CrPC and Evidence Act numbers show the new one.</p>
+      <div class="chips">${["302", "CrPC 438", "bail", "हत्या"].map(t => `<button type="button" class="chip"${hasDeva(t) ? ' lang="hi"' : ""} data-q="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+      ${canInstall() ? `<button type="button" class="lnk install inl">Install as an app</button>` : ""}
     </div>
-    ${rec ? `<h2 class="lbl">Recent</h2><div class="cards">${rec}</div>` : ""}
-    <h2 class="lbl">Browse the acts</h2>${actTiles()}`;
+    ${recentRows()}
+    <h2 class="lbl">Acts</h2>${actTiles()}`;
 }
 
 let filter = null;
 function viewResults() {
   if (!query.trim()) return viewHome();
-  const res = D.search(query, filter || showAll ? 60 : 10);
+  const res = D.search(query, filter || showAll ? 60 : 5);
   lastWords = res.words || [];
   const codesIn = [...new Set(res.groups.flatMap(g => g.rows.map(r => r.code)))];
   if (filter && !codesIn.includes(filter)) filter = null;
@@ -107,12 +107,12 @@ function viewResults() {
       : `<div class="empty"><h1>Nothing found for “${esc(query)}”</h1><p>Try fewer words, another spelling, or the section number. Search covers headings, the full text, and everyday words like ${mode === "mv" ? "helmet, bina licence or शराब" : "dhokha, zamanat or हत्या"}.</p>${otherModeHint()}</div>`;
   }
   return `${codesIn.length > 1 ? `<div class="chips filt" role="group" aria-label="Filter by act"><button type="button" class="chip${filter ? "" : " on"}" aria-pressed="${!filter}" data-f="">All</button>${D.ORDER.filter(c => codesIn.includes(c)).map(c => `<button type="button" class="chip${filter === c ? " on" : ""}" aria-pressed="${filter === c}" data-f="${c}">${CODES[c].label}</button>`).join("")}</div>` : ""}
-    <h1 class="meta">${total} ${total === 1 ? "match" : "matches"} for ${res.isNumber ? esc(res.number) + " · old and new numbers kept apart" : "“" + esc(query) + "”"}</h1>
+    <h1 class="meta">${total} ${total === 1 ? "match" : "matches"} for ${res.isNumber ? esc(res.number) : "“" + esc(query) + "”"}</h1>
     ${groups.map(g => `<h2 class="lbl">${esc(g.title)}</h2><div class="cards">${g.rows.map(card).join("")}</div>${g.total > g.rows.length ? `<button type="button" class="btn more" ${codesIn.length > 1 ? `data-f="${g.code}"` : `data-act="all"`}>Show all ${g.total} in ${CODES[g.code].label}</button>` : ""}`).join("")}
     ${cross && !res.isNumber ? crossBlock(cross, false) : ""}`;
 }
 
-function viewBrowse() { if (mode === "mv") return `<h1 class="t">Browse</h1>${actTiles()}`; return `<h1 class="t">Browse</h1>${actTiles()}<a class="act gl-link" href="#glossary"><span class="tile">Aa</span><span><span class="h">Legal words in plain English</span><span class="cap">${D.glossary().length} terms like cognizable, bail, charge-sheet</span></span></a>`; }
+function viewBrowse() { if (mode === "mv") return `<h1 class="t">Browse</h1>${actTiles()}`; return `<h1 class="t">Browse</h1>${actTiles().replaceAll("h3", "h2")}<h2 class="sub">Help</h2><a class="act gl-link" href="#glossary"><span class="tile">Aa</span><span><span class="h">Legal words in plain English</span><span class="cap">${D.glossary().length} terms like cognizable, bail, charge-sheet</span></span></a>`; }
 
 function viewGlossary() {
   const g = D.glossary();
@@ -166,7 +166,7 @@ function viewSaved() {
 
 // ---------------- reader pane ----------------
 const glanceBody = r => `${r.offence ? `<p class="off">${esc(r.offence)}</p>` : ""}
-    <p class="k">Punishment</p><p class="pun">${esc(r.punishment)}</p>
+    <p class="pun">${esc(r.punishment)}</p>
     <div class="facts"><div><p class="k"><i class="dot ${r.bailable ? "ok" : "no"}"></i>Bail</p><p class="${r.bailable ? "ok" : "no"}">${r.bailable ? "Bailable" : "Non-bailable"}</p></div>
       <div><p class="k">Arrest</p><p>${r.cognizable ? "Cognizable" : "Non-cognizable"}</p></div>
       <div><p class="k">Trial</p><p>${esc(r.court)}</p></div></div>`;
@@ -175,12 +175,10 @@ function glance(code, num, rows, sub) {
   if (!rows.length) return "";
   let k = rows.findIndex(r => r.sub === sub); if (k < 0) k = 0;
   const lbl = (r, i) => ((i === 0 ? num : "") + (r.sub ? `(${r.sub})` : "") + (r.clause ? `(${r.clause})` : "")) || String(i + 1);
-  const crpc = code === "IPC";
-  return `<section class="glance" aria-label="At a glance" data-rows='${esc(JSON.stringify(rows))}'>
-    <div class="gh"><h2>At a glance</h2></div>
+  return `<section class="glance" aria-label="Punishment and bail" data-rows='${esc(JSON.stringify(rows))}'>
+    <div class="gh"><h2>Punishment</h2></div>
     ${rows.length > 1 ? `<div class="chips g" role="group" aria-label="Part of the section">${rows.map((r, i) => `<button type="button" class="chip${i === k ? " on" : ""}" aria-pressed="${i === k}" data-g="${i}">${esc(lbl(r, i))}</button>`).join("")}</div>` : ""}
     <div class="gb">${glanceBody(rows[k])}</div>
-    <p class="src"><b>${crpc ? "CrPC" : "BNSS"}</b> ${crpc ? "From the First Schedule of the CrPC, 1973 · cross-checked with the BNSS" : "From the First Schedule of the BNSS, 2023 · check the official text"}</p>
   </section>`;
 }
 
@@ -192,8 +190,8 @@ function fateBanner(sec) {
       : sec.code === "IEA" ? `For proceedings from 1 July 2024. Proceedings begun before that date may still cite ${old}.`
         : `For offences on or after 1 July 2024. Offences before that date still go under ${old}.`;
     const uniq = [...new Map(f.targets.map(t => [t.num, t])).values()];
-    return `<div class="fate"><p class="fh">Replaced by ${esc(now.label)} ${f.targets.map(numLabel).map(esc).join(", ")}</p><p>${esc(note)}</p>${src(f.official)}
-      <div class="btns">${uniq.map(t => `<a class="pill" href="${href.sec(f.targets.filter(x => x.num === t.num).length > 1 ? { ...t, sub: null } : t)}">Open ${esc(now.label)} ${esc(f.targets.filter(x => x.num === t.num).length > 1 ? t.num : numLabel(t))} →</a>`).join("")}</div></div>`;
+    return `<div class="fate"><p class="fh">Now ${esc(now.label)} ${f.targets.map(numLabel).map(esc).join(", ")}</p><p>${esc(note)}</p>${f.official ? "" : src(false)}
+      <div class="btns">${uniq.map(t => `<a class="pill" href="${href.sec(f.targets.filter(x => x.num === t.num).length > 1 ? { ...t, sub: null } : t)}">Open ${esc(now.label)} ${esc(f.targets.filter(x => x.num === t.num).length > 1 ? t.num : numLabel(t))}</a>`).join("")}<a class="pill" href="${href.cmp(sec, f.targets[0])}">Compare</a></div></div>`;
   }
   if (f.kind === "none") return `<div class="fate"><p class="fh">No equivalent in ${esc(now.label)}</p><p>Not carried into ${esc(now.short)}. ${sec.code === "IPC" ? "Offences" : "Cases"} before 1 July 2024 still go under ${esc(old)}.</p>${src(f.official)}</div>`;
   return sec.repealed ? "" : `<div class="fate quiet"><p>No ${esc(now.label)} match found in the bundled table. Check the official comparison table.</p></div>`;
@@ -227,8 +225,8 @@ function simpleCard(sec, rows, sub) {
   const facts = plainFacts(row, sec.code);
   if (!s && !facts.length) return "";
   const lbl = row && rows.length > 1 ? ` <span class="for">for ${esc(sec.num + (row.sub ? `(${row.sub})` : "") + (row.clause ? `(${row.clause})` : ""))}</span>` : "";
-  return `<details class="simple"${simpleOpen ? " open" : ""}>
-    <summary><span class="st">In simple words</span><span class="sl">Simplified · not the law</span></summary>
+  return `<div class="simple">
+    <p class="sl">Simplified, not the law. Check the law text before relying on it.</p>
     <div class="sb">
       ${from ? `<p class="from">Explained from <a href="${href.sec(from)}">${esc(CODES[from.code].label)} ${esc(from.num)}</a>, which replaced this section. ${from.code === "BNS" ? "Wording and punishment may differ." : "Wording may differ."}</p>` : ""}
       ${s ? `<p class="mean">${esc(s.meaning)}</p>` : ""}
@@ -236,9 +234,8 @@ function simpleCard(sec, rows, sub) {
       ${s?.points?.length ? `<ul class="pts">${s.points.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
       ${s?.punish && !from ? `<p class="pn"><b>Punishment</b> ${esc(s.punish)}</p>` : ""}
       ${facts.length ? `<div class="pf"><p class="k">What it means in practice${lbl}</p><ul>${facts.map(([k, t]) => `<li class="b${k}">${esc(t)}</li>`).join("")}</ul></div>` : ""}
-      <p class="sn">Read the official text below before relying on this. <a href="#glossary">Legal words</a></p>
     </div>
-  </details>`;
+  </div>`;
 }
 
 // Wrap the first use of each glossary word in the English text, so a tap explains it.
@@ -284,7 +281,9 @@ function viewSection(ref) {
   addRecent(sec);
   const c = CODES[sec.code], parsed = D.parse(sec);
   const hiParsed = sec.textHi ? D.parseHindi(sec.textHi) : null;
-  const mode = hiParsed ? lang : "en";
+  const rows = c.mv ? [] : D.classification(sec.code, sec.num);
+  const simple = c.mv ? "" : simpleCard(sec, rows, ref.sub);
+  const mode = lang === "simple" ? (simple ? "simple" : "en") : hiParsed ? lang : "en";
   const earlier = c.isNew && c.cp ? D.oldFor(sec.code, sec.num) : [];
   const olds = [...new Set(earlier.map(e => e.num))];
   const pick = earlier.find(e => e.sub === ref.sub) || earlier[0];
@@ -293,10 +292,10 @@ function viewSection(ref) {
     : f?.kind === "replaced" ? href.cmp(sec, f.targets[0]) : null;
   const heading = mode === "hi" ? sec.headingHi || sec.heading : sec.heading;
   const chapT = mode === "hi" ? sec.chapterTitleHi || sec.chapterTitle : sec.chapterTitle;
-  const chips = parsed.subStarts.length ? `<div class="chips subs" role="group" aria-label="Go to sub-section">${parsed.subStarts.map(([s], i) => `<button type="button" class="chip${ref.sub === s ? " on" : ""}" aria-pressed="${ref.sub === s}" data-sub="${esc(s)}">${i === 0 ? esc(sec.num) : ""}(${esc(s)})</button>`).join("")}</div>` : "";
+  const chips = parsed.subStarts.length > 5 && mode !== "simple" ? `<div class="chips subs" role="group" aria-label="Go to sub-section">${parsed.subStarts.map(([s], i) => `<button type="button" class="chip${ref.sub === s ? " on" : ""}" aria-pressed="${ref.sub === s}" data-sub="${esc(s)}">${i === 0 ? esc(sec.num) : ""}(${esc(s)})</button>`).join("")}</div>` : "";
   const textEn = `<div class="text">${glossify(renderText(parsed, lastWords, ref.sub))}</div>`;
   const textHi = hiParsed ? `<div class="text hi" lang="hi">${renderText(hiParsed, lastWords, ref.sub)}</div>` : "";
-  const text = mode === "hi" ? textHi : mode === "both" ? textEn + `<h2 class="lbl" lang="hi">हिंदी</h2>` + textHi : textEn;
+  const text = mode === "simple" ? simple : mode === "hi" ? textHi : mode === "both" ? textEn + `<h2 class="lbl" lang="hi">हिंदी</h2>` + textHi : textEn;
   const both = c.isNew && earlier.length
     ? `Section ${numLabel({ num: sec.num, sub: ref.sub })} ${c.label} (earlier Section${olds.length > 1 ? "s" : ""} ${olds.join(", ")} ${CODES[c.cp].label})`
     : f?.kind === "replaced" ? `Section ${sec.num} ${c.label} (now Section${f.targets.length > 1 ? "s" : ""} ${f.targets.map(numLabel).join(", ")} ${CODES[c.cp].label})` : null;
@@ -305,31 +304,35 @@ function viewSection(ref) {
   readEl.dataset.copyCite = citation({ ...sec, sub: ref.sub });
   readEl.dataset.copyBoth = both || "";
   readEl.dataset.copyClause = ref.sub ? citation({ ...sec, sub: ref.sub }) + "\n\n" + (D.subText(parsed, ref.sub) || "") : "";
-  return `<div class="sticky"><a class="x" href="#${lastList}" aria-label="Back to the list">←</a><span class="pill mono" id="stk">${esc(refLabel({ code: sec.code, num: sec.num }))} · ${esc(sec.heading.length > 28 ? sec.heading.slice(0, 26) + "…" : sec.heading)}</span>${FIND}</div>
-    <article class="sec">
-      ${c.isNew ? "" : fateBanner(sec)}${c.mv ? stateBanner(sec) : ""}
-      <p class="meta"${hasDeva(chapT) ? ' lang="hi"' : ""}>${esc(c.short)} · ${mode === "hi" ? "अध्याय" : "Chapter"} ${esc(sec.chapter)} · ${esc(chapT)}</p>
-      <div class="hrow">${tag(sec.code, sec.num)}${hiParsed ? `<div class="seg" role="group" aria-label="Language">${[["en", "English"], ["hi", "हिंदी"], ["both", "दोनों"]].map(([k, l]) => `<button type="button" class="${mode === k ? "on" : ""}" aria-pressed="${mode === k}"${k === "en" ? "" : ' lang="hi"'} data-lang="${k}">${l}</button>`).join("")}</div>` : ""}</div>
-      <h1 class="sh" tabindex="-1"${hasDeva(heading) ? ' lang="hi"' : ""}>${esc(heading)}</h1>
-      ${olds.length ? `<a class="earlier" href="${cmp}">Earlier <b class="c-${c.cp}">${esc(CODES[c.cp].label)} ${esc(olds.join(", "))}${earlier.every(e => e.official) ? "" : " ≈"}</b> ›</a><p class="srcl ok">${earlier.every(e => e.official) ? "✓ Official NCRB comparison table" : "≈ some links matched by wording; the rest are from the official table"}</p>` : ""}
-      ${D.isNewSection(sec.code, sec.num) && !olds.length ? `<p class="srcl">New in ${esc(c.label)} · no earlier section</p>` : ""}
-      ${c.mv ? finePanel(sec) : simpleCard(sec, D.classification(sec.code, sec.num), ref.sub) + glance(sec.code, sec.num, D.classification(sec.code, sec.num), ref.sub)}
-      ${chips}${text}${c.mv ? amendNote(sec) : ""}
-      <p class="foot">Official text from India Code${c.mv ? ", as on 15 August 2026" : ""}. Not legal advice: check the gazette before relying on it in court.${mode !== "hi" ? ` <button type="button" class="lnk" data-act="gloss">${glossOn ? "Hide" : "Show"} word explanations</button>` : ""}</p>
-    </article>
-    <div class="bar">
-      <button type="button" class="btn pri" data-act="copy" aria-expanded="false" aria-controls="copymenu">Copy</button>
-      ${cmp ? `<a class="btn" href="${cmp}">Compare</a>` : ""}
-      <span class="sp"></span>
-      <button class="btn icon" data-act="save" aria-pressed="${isSaved(sec)}">${isSaved(sec) ? "Saved" : "Save"}</button>
-      <button class="btn icon" data-act="link">Copy link</button>
+  const views = [["en", hiParsed ? "English" : "Law text"], ...(hiParsed ? [["hi", "हिंदी"], ["both", "दोनों"]] : []), ...(simple ? [["simple", "Simple"]] : [])];
+  const on = isSaved(sec), st = c.mv ? D.mvState(mvSt) : null, mvs = c.mv ? D.mvSource() : null;
+  const sources = c.mv ? (D.mvFines(sec.num).length ? `Central amounts are from the Act, checked ${fmtDate(mvs.checked)}.${st.status === "verified" ? ` ${st.name} checked ${fmtDate(st.checked)}.` : ""}` : "")
+    : [rows.length && (sec.code === "IPC" ? "Punishment, bail and court are from the First Schedule of the CrPC, 1973, cross-checked with the BNSS." : "Punishment, bail and court are from the First Schedule of the BNSS, 2023."),
+      olds.length && (earlier.every(e => e.official) ? "Old section numbers are from the official NCRB comparison table." : "≈ Some old section numbers were matched by wording; the rest are from the official NCRB table."),
+      f?.kind === "replaced" && f.official && "The new section number is from the official NCRB comparison table."].filter(Boolean).join(" ");
+  return `<div class="sticky"><a class="x" href="#${lastList}" aria-label="Back to the list">←</a><span class="stk mono" id="stk">${esc(refLabel({ code: sec.code, num: sec.num }))}</span><span class="sp"></span>
+      <button type="button" class="x" data-act="save" aria-pressed="${on}" aria-label="Save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-3.5L7 20z"/></svg></button>
+      <button type="button" class="x" data-act="copy" aria-expanded="false" aria-controls="copymenu" aria-label="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v8.5A1.5 1.5 0 0 0 5 15h.5"/></svg></button>
+      ${FIND}
       <div class="menu" id="copymenu" hidden>
-      <button data-copy="whole">Whole section with heading</button>
-      ${ref.sub ? `<button data-copy="clause">Clause (${esc(ref.sub)}) only</button>` : ""}
-      ${both ? `<button data-copy="both">Both citations<span>${esc(both)}</span></button>` : ""}
-      <button data-copy="cite">Citation only</button>
+        <button type="button" data-copy="whole">Whole section</button>
+        ${ref.sub ? `<button type="button" data-copy="clause">Only clause (${esc(ref.sub)})</button>` : ""}
+        <button type="button" data-copy="cite">Citation</button>
+        ${both ? `<button type="button" data-copy="both">Citation with ${c.isNew ? "old" : "new"} number</button>` : ""}
+        <button type="button" data-act="link">Link to this page</button>
+      </div>
     </div>
-    </div>`;
+    <article class="sec">
+      <p class="meta"${hasDeva(chapT) ? ' lang="hi"' : ""}>${esc(c.short)} · ${mode === "hi" ? "अध्याय" : "Chapter"} ${esc(sec.chapter)}</p>
+      <h1 class="sh" tabindex="-1"${hasDeva(heading) ? ' lang="hi"' : ""}>${esc(heading)}</h1>
+      ${olds.length ? `<a class="earlier" href="${cmp}">Was ${esc(CODES[c.cp].label)} ${esc(D.compactNums(olds))}${earlier.every(e => e.official) ? "" : " ≈"} · <u>Compare</u></a>` : ""}
+      ${D.isNewSection(sec.code, sec.num) && !olds.length ? `<p class="srcl">New in ${esc(c.label)}, no earlier section</p>` : ""}
+      ${c.isNew ? "" : fateBanner(sec)}${c.mv ? finePanel(sec) : glance(sec.code, sec.num, rows, ref.sub)}
+      ${views.length > 1 ? `<div class="seg views" role="group" aria-label="Read as">${views.map(([k, l]) => `<button type="button" class="${mode === k ? "on" : ""}" aria-pressed="${mode === k}"${hasDeva(l) ? ' lang="hi"' : ""} data-lang="${k}">${l}</button>`).join("")}</div>` : ""}
+      ${chips}${text}${c.mv ? amendNote(sec) : ""}
+      <div class="foot"><p>Official text from India Code${c.mv ? ", as on 15 August 2026" : ""}. ${esc(sources)} Not legal advice: check the gazette before relying on it in court.</p>
+        ${mode !== "hi" && mode !== "simple" ? `<button type="button" class="lnk" data-act="gloss">${glossOn ? "Hide" : "Show"} word explanations</button>` : ""}</div>
+    </article>`;
 }
 
 function viewCompare(old, nw) {
@@ -342,22 +345,21 @@ function viewCompare(old, nw) {
   const changed = d ? d[0].filter(t => t[1]).length + d[1].filter(t => t[1]).length : null;
   const ol = refLabel(old), nl = refLabel(nw);
   readEl.dataset.copyBoth = `Section ${numLabel(nw)} ${CODES[nw.code].label} (earlier Section ${old.num} ${CODES[old.code].label})`;
-  return `<div class="sticky"><a class="x" href="${href.sec(nw)}" aria-label="Back">←</a><span class="pill mono">Compare</span>${FIND}</div>
+  return `<div class="sticky"><a class="x" href="${href.sec(nw)}" aria-label="Back">←</a><span class="stk">Compare</span><span class="sp"></span><button type="button" class="btn" data-copy="both">Copy citations</button>${FIND}</div>
     <article class="sec cmp">
       <h1 class="sh" tabindex="-1">${esc(ol)} → ${esc(nl)}</h1>
       <div class="chips">${a.heading.toLowerCase() === b.heading.toLowerCase() ? `<span class="badge ok">Same heading</span>` : ""}${old.num !== nw.num ? `<span class="badge">New number</span>` : ""}${changed != null ? `<span class="badge${changed ? "" : " ok"}">${changed ? `${changed} word${changed === 1 ? "" : "s"} differ${changed === 1 ? "s" : ""}` : "Same wording"}</span>` : ""}</div>
       <div class="two">
-        <section class="cc">${tag(old.code, old.num)} <span class="cap">${esc(CODES[old.code].since)}</span><p class="h">${esc(a.heading)}</p><div class="dt">${d ? diffHtml(d[0]) : esc(ta)}</div></section>
-        <section class="cc">${tag(nw.code, nw.num, nw.sub)} <span class="cap">From 1 July 2024</span><p class="h">${esc(b.heading)}</p><div class="dt">${d ? diffHtml(d[1]) : esc(tb)}</div></section>
+        <section class="cc"><a href="${href.sec(old)}" aria-label="Open ${esc(ol)}">${tag(old.code, old.num)}</a> <span class="cap">${esc(CODES[old.code].since)}</span><p class="h">${esc(a.heading)}</p><div class="dt">${d ? diffHtml(d[0]) : esc(ta)}</div></section>
+        <section class="cc"><a href="${href.sec(nw)}" aria-label="Open ${esc(nl)}">${tag(nw.code, nw.num, nw.sub)}</a> <span class="cap">From 1 July 2024</span><p class="h">${esc(b.heading)}</p><div class="dt">${d ? diffHtml(d[1]) : esc(tb)}</div></section>
       </div>
       <p class="meta">${d ? `<del>Struck through</del>: removed · <ins>Underlined</ins>: added` : "Sections are long, so differences are not marked."}</p>
-    </article>
-    <div class="bar"><button class="btn pri" data-copy="both">Copy both citations</button><span class="sp"></span><a class="btn" href="${href.sec(nw)}">Open ${esc(nl)} →</a></div>`;
+    </article>`;
 }
 
 
 // ---------------- Motor Vehicles Act mode ----------------
-const MV_CHIPS = ["194D", "over speeding", "helmet", "bina licence", "drunk driving", "no insurance", "red light", "शराब"];
+const MV_CHIPS = ["helmet", "over speeding", "drunk driving", "bina licence", "red light", "no insurance"];
 // sections that set a duty, and the section that fines breaking it
 const DUTY = { "3": "181", "4": "181", "5": "180", "39": "192", "56": "192", "66": "192A", "112": "183", "113": "194", "114": "194", "115": "194",
   "118": "177A", "128": "194C", "129": "194D", "132": "187", "133": "187", "134": "187", "146": "196", "41": "192B", "62A": "182B", "93": "193" };
@@ -366,8 +368,6 @@ function setMode(m, go) {
   mode = m; D.setMode(m); store.set("mode", m);
   document.body.classList.toggle("mv", m === "mv");
   qEl.placeholder = m === "mv" ? (phone.matches ? "Search 194D, helmet, शराब" : "Search 194D, helmet, bina licence or शराब") : (phone.matches ? "Search 302, bail, cheating" : "Search 302, CrPC 438, bail or cheating");
-  $(".short").innerHTML = m === "mv" ? `<a href="#act-mva">Browse MV Act</a><a href="#fines">Fine chart</a><button type="button" data-act="state">${esc(stShort())}</button><a href="#recent">Recent</a>`
-    : `<a href="#act-bns">Browse BNS</a><a href="#act-bnss">Browse BNSS</a><a href="#act-bsa">Browse BSA</a><a href="#recent">Recent</a>`;
   $("#dsub").textContent = m === "mv" ? "Works offline · Motor Vehicles Act" : "Works offline · 6 criminal law acts";
   for (const b of document.querySelectorAll("[data-mode]")) { b.classList.toggle("on", b.dataset.mode === m); b.setAttribute("aria-pressed", String(b.dataset.mode === m)); }
   if (go) {
@@ -418,18 +418,17 @@ function stateNote(row) {
 }
 
 function fineBody(r) {
-  return `<p class="off">${esc(r.offence)}${r.part ? ` <span class="mono">${esc(r.part)}</span>` : ""}</p>${r.hi ? `<p class="hi" lang="hi">${esc(r.hi)}</p>` : ""}
-    <div class="facts two"><div><p class="k">First offence</p><p class="pun">${esc(r.first)}</p></div><div><p class="k">Repeat offence</p><p class="pun">${esc(r.repeat)}</p></div></div>
-    <div class="facts two"><div><p class="k"><i class="dot ${r.licence ? "no" : "ok"}"></i>Licence</p><p>${esc(r.licence || "Not held for this offence")}</p></div>
-      <div><p class="k"><i class="dot ${r.vehicle ? "no" : "ok"}"></i>Vehicle</p><p>${esc(r.vehicle || "Not held for this offence")}</p></div></div>
-    <p class="jl"><b>Jail</b> ${esc(r.jail || "No")}${r.compound ? " · <b>Compoundable</b> under section 200" : ""}</p>
+  const same = r.first === r.repeat, held = r.licence || r.vehicle;
+  return `<p class="off">${esc(r.offence)}</p>${r.hi ? `<p class="hi" lang="hi">${esc(r.hi)}</p>` : ""}
+    ${same ? `<p class="pun one">${esc(r.first)}</p><p class="k">First or repeat offence</p>` : `<div class="facts two"><div><p class="k">First offence</p><p class="pun">${esc(r.first)}</p></div><div><p class="k">Repeat offence</p><p class="pun">${esc(r.repeat)}</p></div></div>`}
+    <dl class="kv">${held ? `<div><dt>Licence</dt><dd>${esc(r.licence || "Not held")}</dd></div><div><dt>Vehicle</dt><dd>${esc(r.vehicle || "Not held")}</dd></div>` : `<div><dt>Licence, vehicle</dt><dd>Not held</dd></div>`}
+      <div><dt>Jail</dt><dd>${esc(r.jail || "No")}</dd></div>${r.compound ? `<div><dt>Compoundable</dt><dd>Yes, under section 200</dd></div>` : ""}</dl>
     ${r.note ? `<p class="lead">${esc(r.note)}</p>` : ""}
     ${stateNote(r)}`;
 }
 
 function finePanel(sec) {
-  const rows = D.mvFines(sec.num), src = D.mvSource();
-  const st = D.mvState(mvSt);
+  const rows = D.mvFines(sec.num);
   const picker = `<button type="button" class="stbtn" data-act="state" aria-label="Choose state: ${esc(stShort())}">${esc(stShort())}<span aria-hidden="true">▾</span></button>`;
   if (!rows.length) {
     const to = DUTY[sec.num];
@@ -439,17 +438,7 @@ function finePanel(sec) {
     <div class="gh"><h2>Fine</h2>${picker}</div>
     ${rows.length > 1 ? `<div class="chips g" role="group" aria-label="Part of the section">${rows.map((r, i) => `<button type="button" class="chip${i ? "" : " on"}" aria-pressed="${!i}" data-fr="${i}">${esc(r.part || r.sec)}</button>`).join("")}</div>` : ""}
     ${rows.map((r, i) => `<div class="fr"${i ? " hidden" : ""}>${fineBody(r)}</div>`).join("")}
-    <p class="src"><b>MV Act</b> Central amounts from ${esc(src.title)} (${esc(src.publisher)}) · checked ${esc(fmtDate(src.checked))}${st.status === "verified" ? ` · ${esc(st.name)} checked ${esc(fmtDate(st.checked))}` : ""}</p>
   </section>`;
-}
-
-function stateBanner(sec) {
-  const rows = D.mvFines(sec.num);
-  if (!rows.length || mvSt === "IN") return "";
-  const kinds = rows.map(r => stateRow(r).kind), nm = esc(stName());
-  if (kinds.includes("differs")) return `<button type="button" class="stb diff" data-act="tofine">${nm}'s amount differs from the central Act ↓</button>`;
-  if (kinds[0] === "unverified") return `<button type="button" class="stb un" data-act="tofine">${nm} not verified · central amounts shown ↓</button>`;
-  return "";
 }
 
 function amendNote(sec) {
@@ -473,17 +462,17 @@ function stateSheet() {
   sheet.querySelector(".sti.on")?.scrollIntoView({ block: "center" });
 }
 
+const stateRowBtn = () => { const st = D.mvState(mvSt);
+  return `<button type="button" class="stcard" data-act="state"><span class="k">Fines shown for</span><span class="h">${esc(st.name)}</span>${st.status === "verified" ? `<span class="cap">✓ Checked against ${esc(st.source.kind.toLowerCase())}</span>` : st.status === "unverified" ? `<span class="cap">Not verified: central amounts shown</span>` : ""}<span class="chg">Change</span></button>`; };
 function viewHomeMv() {
-  const rec = recent.filter(inMode).slice(0, 8).map(r => { const s = D.section(r.code, r.num); return s ? card(s) : ""; }).join("");
-  const st = D.mvState(mvSt);
-  return `<div class="hero">
-      <h1>Motor Vehicles Act, searchable on any device</h1>
-      <p>Traffic fines, licences, registration and insurance. Type a section like 194D, or words like over speeding, helmet or bina licence. Each section shows the fine for a first and a repeat offence.</p>
+  return `${lawSwitch()}<div class="hero">
+      <h1>Find a traffic fine</h1>
+      <p>Type what happened, or a section number.</p>
       <div class="chips">${MV_CHIPS.map(t => `<button type="button" class="chip"${hasDeva(t) ? ' lang="hi"' : ""} data-q="${esc(t)}">${esc(t)}</button>`).join("")}</div>
-      <button type="button" class="stcard" data-act="state"><span class="k">Fines shown for</span><span class="h">${esc(st.name)}</span><span class="cap">${st.status === "central" ? "Central Act amounts. Change to see a state's amounts." : st.status === "verified" ? "✓ Checked against " + esc(st.source.kind.toLowerCase()) : "Not verified: central amounts shown"}</span><span class="chg">Change</span></button>
     </div>
-    ${rec ? `<h2 class="lbl">Recent</h2><div class="cards">${rec}</div>` : ""}
-    <h2 class="lbl">Browse</h2>${actTiles()}`;
+    ${stateRowBtn()}
+    ${recentRows()}
+    <h2 class="lbl">Read</h2>${actTiles()}`;
 }
 
 function viewFines() {
@@ -491,7 +480,7 @@ function viewFines() {
   const rows = D.mvAllFines();
   return `<a class="back" href="#browse">← Browse</a><h1 class="t">Fine chart</h1>
     <p class="meta">Motor Vehicles Act as on 15 August 2026. ${st.status === "verified" ? `Amounts in bold differ in ${esc(st.name)}.` : st.status === "unverified" ? `${esc(st.name)} is not verified: central amounts shown.` : ""}</p>
-    <button type="button" class="stcard sm" data-act="state"><span class="k">Fines shown for</span><span class="h">${esc(st.name)}</span><span class="chg">Change</span></button>
+    ${stateRowBtn()}
     <div class="list">${rows.map(r => { const s = stateRow(r), d = s.kind === "differs";
       return `<a class="li fl" href="${href.sec({ code: "MVA", num: r.sec })}"><span class="no mono">${esc(r.part || r.sec)}</span>
       <span><span class="h">${esc(r.offence)}</span><span class="cap">${d ? `<b>${esc(s.x.first)}</b>` : esc(r.first)}${(d ? s.x.repeat !== s.x.first : r.repeat !== r.first) ? ` · repeat ${d ? `<b>${esc(s.x.repeat)}</b>` : esc(r.repeat)}` : ""}${r.licence ? " · licence held" : ""}${s.kind === "missing" ? ` · not in ${esc(st.name)}'s list` : ""}</span></span></a>`; }).join("")}</div>`;
@@ -583,11 +572,14 @@ function render() {
 function say(t) { clearTimeout(say.t); say.t = setTimeout(() => { $("#say").textContent = t; }, 700); }
 /** After following a link: put focus on the section's heading, or back on the card it was opened from. */
 let from = null;
+function clearQuery() { query = ""; qEl.value = ""; filter = null; showAll = false; try { sessionStorage.setItem("dhara.q", ""); } catch { } }
 function navigate() {
   const was = from; from = location.hash;
+  const v = route().v;
+  if (v !== "results" && v !== "sec" && v !== "cmp") clearQuery();
   render();
   if (document.activeElement === qEl) return;
-  const el = document.body.classList.contains("reading") ? $("#read h1") : was && listEl.querySelector(`a[href="${CSS.escape(was)}"]`) || $("#list h1");
+  const el = document.body.classList.contains("reading") ? $("#read h1") : was && listEl.querySelector(`a[href="${CSS.escape(was)}"]:not(.back)`) || $("#list h1");
   if (!el) return;
   if (!el.matches("a")) el.tabIndex = -1;
   el.focus({ preventScroll: true });
@@ -706,8 +698,7 @@ qEl.addEventListener("input", () => {
   timer = setTimeout(() => {
     query = qEl.value; filter = null; showAll = false; listPos.clear();
     try { sessionStorage.setItem("dhara.q", query); } catch { }
-    if (document.body.classList.contains("reading") && innerWidth < 980) { lastList = "results"; history.pushState(null, "", "#results"); }
-    else if (location.hash && !/^#(home|results)?$/.test(location.hash) && !document.body.classList.contains("reading")) history.replaceState(null, "", "#results");
+    if (!document.body.classList.contains("reading")) { history.replaceState(null, "", query ? "#results" : "#home"); from = location.hash; }
     lastList = query ? "results" : "home";
     render();
   }, 120);
@@ -732,17 +723,17 @@ document.addEventListener("click", e => {
   const t = e.target.closest("button,a");
   if (!t) return;
   if (t.classList.contains("install")) { install(); return; }
+  if (t.matches("nav a[href='#home'],.brand") && query) { clearQuery(); if (/^#?(home)?$/.test(location.hash)) render(); }
   if (t.dataset.mode) { closeDrawer(); if (t.dataset.mode !== mode) { if (t.dataset.keepq) { setMode(t.dataset.mode, false); filter = null; lastList = "results"; history.replaceState(null, "", "#results"); render(); } else setMode(t.dataset.mode, true); } else if (/^#(s|act|ch|cmp)-/.test(location.hash)) location.hash = "home"; return; }
   if (t.dataset.act === "find") {
     // focus inside the tap itself, or iPhone will not open the keyboard
     history.pushState(null, "", query ? "#results" : "#home"); from = location.hash; render(); qEl.focus(); qEl.select(); return;
   }
   if (t.dataset.act === "skip") { const el = document.body.classList.contains("reading") ? $("#read h1") : $("#list h1"); if (el) { el.tabIndex = -1; el.focus(); } return; }
-  if (t.dataset.act === "tofine") { const el = $("#fine"); el.scrollIntoView({ block: "center" }); el.focus({ preventScroll: true }); return; }
   if (t.dataset.act === "all") { showAll = true; render(); return; }
   if (t.dataset.act === "state") { stateSheet(); return; }
   if (t.dataset.act === "theme") { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); return; }
-  if (t.dataset.st) { mvSt = t.dataset.st; store.set("mvState", mvSt); closeSheet(); $(".short [data-act=state]")?.replaceChildren(stShort()); render(); toast(`Fines for ${stName()}`); return; }
+  if (t.dataset.st) { mvSt = t.dataset.st; store.set("mvState", mvSt); closeSheet(); render(); toast(`Fines for ${stName()}`); return; }
   if (t.dataset.fr != null) {
     const box = t.closest(".fine"); press(box.querySelectorAll("[data-fr]"), t);
     box.querySelectorAll(".fr").forEach((el, i) => el.hidden = i !== +t.dataset.fr); return;
@@ -770,11 +761,10 @@ document.addEventListener("click", e => {
     copyMenu(false); return;
   }
   if (t.dataset.act === "save") { const r = route(); toggleSave(r.ref); toast(isSaved(r.ref) ? "Saved in this browser" : "Removed from saved"); render(); return; }
-  if (t.dataset.act === "link") { copy(location.href, "Link copied"); return; }
+  if (t.dataset.act === "link") { copyMenu(false); copy(location.href, "Link copied"); return; }
 });
 addEventListener("hashchange", navigate);
 from = location.hash;
-document.addEventListener("toggle", e => { if (e.target.classList?.contains("simple")) { simpleOpen = e.target.open; store.set("simple", simpleOpen); } }, true);
 addEventListener("keydown", e => {
   if (e.key === "/" && document.activeElement !== qEl && sheet.hidden && drawer.hidden && seen(qEl)) { e.preventDefault(); qEl.focus(); qEl.select(); }
   if (e.key === "Escape") { copyMenu(false); closeDrawer(); closeSheet(); }
@@ -803,6 +793,7 @@ try {
     $("#bar i").style.width = Math.min(100, got / total * 100) + "%";
   });
   try { query = sessionStorage.getItem("dhara.q") || ""; } catch { }
+  if (location.hash !== "#results" && route().v !== "sec" && route().v !== "cmp") query = "";
   qEl.value = query;
   document.body.classList.remove("loading");
   setMode(mode, false);
