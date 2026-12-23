@@ -25,9 +25,16 @@
   <button type="button" id="menu" class="ib m" aria-label="Open menu" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14M5 15h14"/></svg></button>
   <a class="brand d" href="#home" aria-label="Dhara home"><img src="icon.svg" alt="" width="34" height="34"><span>Dhara</span></a>
   <form id="search" role="search" autocomplete="off">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-    <input id="q" type="search" placeholder="Search 302, CrPC 438, bail or cheating" aria-label="Search sections" enterkeyhint="search" spellcheck="false" autocapitalize="off">
-    <button type="button" id="clear" aria-label="Clear search">×</button>
+    <div class="short m" aria-label="Shortcuts"><a href="#act-bns">Browse BNS</a><a href="#act-bnss">Browse BNSS</a><a href="#act-bsa">Browse BSA</a><a href="#recent">Recent</a></div>
+    <div class="box">
+      <div class="qrow">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        <label for="q" class="vh">Search sections</label>
+        <input id="q" type="search" placeholder="Search 302, CrPC 438, bail or cheating" enterkeyhint="search" spellcheck="false" autocapitalize="off">
+        <button type="button" id="clear" aria-label="Clear search">×</button>
+      </div>
+      <div class="crow m"><span><i class="live"></i>Works offline</span><button type="submit" class="go" aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/></svg></button></div>
+    </div>
   </form>
   <nav><a href="#home">Search</a><a href="#browse">Browse</a><a href="#saved" class="d">Saved</a></nav>
   <a id="savedBtn" class="ib m" href="#saved" aria-label="Saved sections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-3.5L7 20z"/></svg></a>

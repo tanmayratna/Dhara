@@ -28,9 +28,13 @@ mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 1px}
 /* header */
 header{display:flex;align-items:center;gap:16px;padding:12px max(16px,3vw);border-bottom:1px solid var(--line);flex:none}
 .brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:18px;letter-spacing:-.03em}
-#search{flex:1;max-width:640px;display:flex;align-items:center;gap:8px;height:48px;padding:0 6px 0 16px;border:1px solid var(--line);border-radius:24px;background:var(--sf);transition:border-color .15s}
-#search:focus-within{border-color:var(--ink3);border-width:1.5px}
-#search svg{width:20px;height:20px;fill:none;stroke:var(--ink3);stroke-width:2;flex:none}
+#search{flex:1;max-width:640px}
+#search .box{border:1px solid var(--line);border-radius:24px;background:var(--sf);transition:border-color .15s}
+#search .qrow{display:flex;align-items:center;gap:8px;height:48px;padding:0 6px 0 16px}
+#search:focus-within .box{border-color:var(--ink3);box-shadow:0 0 0 1px var(--ink3)}
+#q::placeholder{color:var(--ink2);opacity:1}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#search .qrow>svg{width:20px;height:20px;fill:none;stroke:var(--ink2);stroke-width:2;flex:none}
 #q{flex:1;border:0;background:none;font:16px var(--sans);color:var(--ink);outline:none;height:100%}
 #q::-webkit-search-cancel-button{display:none}
 #clear{border:0;background:var(--sf2);width:34px;height:34px;border-radius:50%;font-size:20px;line-height:1;color:var(--ink2)}
@@ -194,10 +198,24 @@ body.drawer #drawer{transform:none}
   header{justify-content:space-between;border:0;padding:12px 16px 4px}
   nav{margin:0}
   body.reading header{display:none}
-  #search{position:fixed;left:16px;right:16px;bottom:calc(12px + env(safe-area-inset-bottom));max-width:none;height:56px;z-index:6;
-    border-radius:28px;box-shadow:0 8px 30px #0000001f,0 1px 3px #0000001a}
+  /* the app's composer: a docked panel at the bottom with a two-row box and a round Go button */
+  #search{position:fixed;left:0;right:0;bottom:0;max-width:none;z-index:6;background:var(--bg);
+    padding:10px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -1px 0 var(--line),0 -12px 24px color-mix(in srgb,var(--bg) 85%,transparent)}
+  #search .box{border:1.5px solid var(--ink3);border-radius:28px;padding:6px 8px 8px 4px;box-shadow:0 6px 20px #0000001a}
+  #search:focus-within .box{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink),0 6px 20px #0000001a}
+  #search .qrow{height:46px;padding-left:14px}
+  #q{font-size:17px}
+  #clear{width:32px;height:32px}
+  .crow{display:flex!important;align-items:center;justify-content:space-between;padding-left:14px}
+  .crow span{font-size:13px;color:var(--ink2)}
+  .go{width:44px;height:44px;border-radius:50%;border:0;background:var(--inv);display:grid;place-items:center}
+  #search .qrow>svg{display:none}
+  .go svg{width:20px;height:20px;fill:none;stroke:var(--oninv);stroke-width:2.2;stroke-linecap:round}
+  .short{display:flex!important;gap:8px;overflow-x:auto;padding:0 0 10px;margin:0 -16px;padding-inline:16px;scrollbar-width:none}
+  .short a{flex:none;background:var(--sf2);border-radius:14px;padding:10px 14px;font-size:14px;font-weight:500}
+  body:not(.empty-q) .short,#search:focus-within .short{display:none!important}
   body:not(.tab-search) #search{display:none}
-  body.tab-search #list{padding-bottom:110px}
+  body.tab-search #list{padding-bottom:200px}
   .hero{text-align:center;padding:24px 4px 4px}
   .hero::before{content:"";display:block;width:64px;height:64px;margin:0 auto 16px;border-radius:50%;background:var(--inv) url(icon.svg) center/100% no-repeat}
   .hero h1{font-size:24px}.hero .chips{justify-content:center}
