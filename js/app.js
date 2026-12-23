@@ -1,8 +1,8 @@
 // Dhara web: search, read, browse, compare and save sections of six criminal law acts,
 // and (in its own mode) the Motor Vehicles Act with fines by state.
-import * as D from "./db.js?v=11";
-import { esc, hasDeva, renderText, diff, diffHtml } from "./reader.js?v=11";
-import { punishmentHi, courtHi } from "./hindi.js?v=11";
+import * as D from "./db.js?v=12";
+import { esc, hasDeva, renderText, diff, diffHtml } from "./reader.js?v=12";
+import { punishmentHi, courtHi } from "./hindi.js?v=12";
 
 const { CODES, refLabel, numLabel } = D;
 const $ = s => document.querySelector(s);
@@ -56,6 +56,23 @@ function route(h = location.hash.slice(1)) {
   return { v: "home" };
 }
 
+// ---------------- back ----------------
+// Each entry in the browser's history carries its position, so Back returns to the page you came from.
+// On a page opened from a shared link there is nothing to go back to: it goes one level up instead.
+let at = history.state?.i ?? 0, swapping = false, restore = null;
+const readPos = new Map(); // how far each opened page was scrolled, and whether its official Hindi was open
+history.replaceState({ i: at }, "");
+try { history.scrollRestoration = "manual"; } catch { }
+const back = up => `<a class="x" data-back href="${up}" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></a>`;
+const head = (title, up = "#home") => `<div class="hd">${back(up)}<h1 class="t">${title}</h1></div>`;
+function goBack(up) {
+  if (at > 0) history.back(); else { swapping = true; location.replace(up); }
+}
+/** Text a page needs before it can be shown. */
+const need = r => (r.v === "sec" ? [r.ref.code] : r.v === "cmp" ? [r.old.code, r.nw.code] : []).filter(c => CODES[c] && !D.has(c));
+const waiting = (r, bad) => `<div class="sticky">${back(r.v === "sec" ? href.act(r.ref.code) : href.sec(r.nw))}<span class="stk mono">${esc(r.v === "sec" ? refLabel(r.ref) : "Compare")}</span></div>
+  <div class="empty" role="status">${bad ? `<h1>Could not load this section</h1><p>Check your internet connection.</p><button type="button" class="btn" data-act="retry">Try again</button>` : `<p>Loading…</p>`}</div>`;
+
 // ---------------- pieces ----------------
 const tag = (code, num, sub) => `<span class="tag t-${code}${CODES[code].isNew ? "" : " old"}">${esc(CODES[code].label)}${num ? " " + esc(num) : ""}${sub ? `(${esc(sub)})` : ""}</span>`;
 const snip = s => esc(s).replace(/\u0001/g, "<b>").replace(/\u0002/g, "</b>");
@@ -92,16 +109,19 @@ function viewHome() {
     <h2 class="lbl">Acts</h2>${actTiles()}`;
 }
 
-let filter = null;
+let filter = null, findBad = false; // findBad: the full-text index could not be loaded
 function viewResults() {
   if (!query.trim()) return viewHome();
   const res = D.search(query, filter || showAll ? 60 : 5);
   lastWords = res.words || [];
+  if (res.partial && !findBad) { const f = D.finderFor(query); D.load([f]).then(() => { if (query) render(); }, () => { findBad = true; setTimeout(() => { findBad = false; }, 15000); render(); }); }
+  const more = res.partial ? `<p class="meta" role="status">${findBad ? "The full text could not be searched. Check your internet connection." : "Searching the full text…"}</p>` : "";
   const codesIn = [...new Set(res.groups.flatMap(g => g.rows.map(r => r.code)))];
   if (filter && !codesIn.includes(filter)) filter = null;
   const groups = filter ? res.groups.map(g => ({ ...g, rows: g.rows.filter(r => r.code === filter) })).filter(g => g.rows.length) : res.groups;
   const total = groups.reduce((a, g) => a + g.total, 0);
   const cross = crossResults(res);
+  if (!res.groups.length && more) return more;
   if (!res.groups.length) {
     if (cross) return crossBlock(cross, true);
     return res.isNumber
@@ -109,32 +129,32 @@ function viewResults() {
       : `<div class="empty"><h1>Nothing found for “${esc(query)}”</h1><p>Try fewer words, another spelling, or the section number. Search covers headings, the full text, and everyday words like ${mode === "mv" ? "helmet, bina licence or शराब" : "dhokha, zamanat or हत्या"}.</p>${otherModeHint()}</div>`;
   }
   return `${codesIn.length > 1 ? `<div class="chips filt" role="group" aria-label="Filter by act"><button type="button" class="chip${filter ? "" : " on"}" aria-pressed="${!filter}" data-f="">All</button>${D.ORDER.filter(c => codesIn.includes(c)).map(c => `<button type="button" class="chip${filter === c ? " on" : ""}" aria-pressed="${filter === c}" data-f="${c}">${CODES[c].label}</button>`).join("")}</div>` : ""}
-    <h1 class="meta">${total} ${total === 1 ? "match" : "matches"} for ${res.isNumber ? esc(res.number) : "“" + esc(query) + "”"}</h1>
+    <h1 class="meta">${total} ${total === 1 ? "match" : "matches"} for ${res.isNumber ? esc(res.number) : "“" + esc(query) + "”"}</h1>${more}
     ${groups.map(g => `<h2 class="lbl">${esc(g.title)}</h2><div class="cards">${g.rows.map(card).join("")}</div>${g.total > g.rows.length ? `<button type="button" class="btn more" ${codesIn.length > 1 ? `data-f="${g.code}"` : `data-act="all"`}>Show all ${g.total} in ${CODES[g.code].label}</button>` : ""}`).join("")}
     ${cross && !res.isNumber ? crossBlock(cross, false) : ""}`;
 }
 
-function viewBrowse() { if (mode === "mv") return `<h1 class="t">Browse</h1>${actTiles()}`; return `<h1 class="t">Browse</h1>${actTiles().replaceAll("h3", "h2")}<h2 class="sub">Help</h2><a class="act gl-link" href="#glossary"><span class="tile">Aa</span><span><span class="h">Legal words in plain English</span><span class="cap">${D.glossary().length} terms like cognizable, bail, charge-sheet</span></span></a>`; }
+function viewBrowse() { if (mode === "mv") return `${head("Browse")}${actTiles()}`; return `${head("Browse")}${actTiles().replaceAll("h3", "h2")}<h2 class="sub">Help</h2><a class="act gl-link" href="#glossary"><span class="tile">Aa</span><span><span class="h">Legal words in plain English</span><span class="cap">${D.glossary().length} terms like cognizable, bail, charge-sheet</span></span></a>`; }
 
 function viewGlossary() {
   const g = D.glossary();
-  return `<h1 class="t">Legal words</h1><p class="meta">Plain meanings of words used in the acts. Simplified: where an act defines a word, that definition is the law.</p>
+  return `${head("Legal words")}<p class="meta">Plain meanings of words used in the acts. Simplified: where an act defines a word, that definition is the law.</p>
     <dl class="gloss">${g.map(x => `<div id="g-${esc(x.term.toLowerCase().replace(/\W+/g, "-"))}"><dt>${esc(x.term)}</dt><dd>${esc(x.meaning)}</dd></div>`).join("")}</dl>`;
 }
 
 function viewRecent() {
   const rows = recent.filter(inMode).map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
-  return `<h1 class="t">Recently viewed</h1><p class="meta">The last 30 sections you opened, in this browser.</p>
+  return `${head("Recently viewed")}<p class="meta">The last 30 sections you opened, in this browser.</p>
     ${rows ? `<div class="cards">${rows}</div>` : `<div class="empty"><p>Nothing yet. Sections you open show up here.</p></div>`}`;
 }
 
 function viewAbout() {
   if (mode === "mv") return viewAboutMv();
-  return `<h1 class="t">About the source</h1>
+  return `${head("About the source")}
   <div class="about">
     <p>Section text is taken from the official PDFs on India Code of the Bharatiya Nyaya Sanhita, 2023, the Bharatiya Nagarik Suraksha Sanhita, 2023 and the Bharatiya Sakshya Adhiniyam, 2023, and of the Indian Penal Code, 1860, the Code of Criminal Procedure, 1973 and the Indian Evidence Act, 1872 as they stood when replaced. State amendments are left out.</p>
     <p>Old-to-new section links (IPC to BNS, CrPC to BNSS, Evidence Act to BSA) come from NCRB's official comparison tables. Where the IPC table has no row, a link found by comparing the wording is used and marked "Matched by wording".</p>
-    <p>Hindi text: BNS from the official Hindi PDF on India Code; IPC from a Hindi edition on a government (S3WaaS) site. Both were read by text recognition, so check against the gazette before quoting. BNSS, CrPC, BSA and the Evidence Act are in English only for now.</p>
+    <p>Hindi text: BNS from the official Hindi PDF on India Code; IPC from a Hindi edition on a government (S3WaaS) site. Both were read by text recognition, so check against the gazette before quoting. The easy Hindi is not official: it is translated and simplified from the English text of each act.</p>
     <p>Punishment, bail and court panels come from the First Schedule of the BNSS, 2023 for BNS sections, and from the First Schedule of the CrPC, 1973 for IPC sections. An IPC panel is shown only where it agrees with the BNSS entry for the linked BNS section, so some IPC sections have none.</p>
     <p><b>Not legal advice.</b> This site helps you find and read bare-act text. It may contain errors from converting the PDFs. Always check the section against the official text before relying on it in court.</p>
     <p class="meta">Saved sections and recent views stay in this browser only.</p>
@@ -143,8 +163,7 @@ function viewAbout() {
 
 function viewAct(code) {
   const c = CODES[code], chs = D.chapters(code);
-  return `<a class="back" href="#browse">← All acts</a>
-    <h1 class="t">${esc(c.title)}</h1>
+  return `${head(esc(c.title), "#browse")}
     <p class="meta">${esc(c.actNo)} · ${chs.length} chapters · ${chs.reduce((a, x) => a + x.count, 0)} sections · ${esc(c.since.toLowerCase())}</p>
     <div class="list">${chs.map(ch => `<a class="li" href="${href.ch(code, ch.chapter)}"><span class="no">${esc(ch.chapter)}</span>
       <span><span class="h">${esc(ch.title)}</span><span class="cap">${ch.first === ch.last ? "Section " + esc(ch.first) : `Sections ${esc(ch.first)}–${esc(ch.last)}`}</span></span></a>`).join("")}</div>`;
@@ -153,8 +172,8 @@ function viewAct(code) {
 function viewChapter(code, chapter) {
   const c = CODES[code], ch = D.chapters(code).find(x => x.chapter === chapter);
   const rows = D.chapterSections(code, chapter);
-  return `<a class="back" href="${href.act(code)}">← ${esc(c.label)} chapters</a>
-    <p class="meta">${esc(c.short)} · Chapter ${esc(chapter)}</p><h1 class="t">${esc(ch?.title || "")}</h1>
+  return `${head(esc(ch?.title || ""), href.act(code))}
+    <p class="meta">${esc(c.short)} · Chapter ${esc(chapter)}</p>
     ${c.cp ? `<p class="meta">${c.isNew ? "Old" : "New"} ${esc(CODES[c.cp].label)} numbers shown under each</p>` : c.mv ? `<p class="meta">Fine for ${esc(stName())} shown under each</p>` : ""}
     <div class="list">${rows.map(r => `<a class="li" href="${href.sec(r)}"><span class="no mono">${esc(r.num)}</span>
       <span><span class="h">${esc(r.heading)}</span>${(r.link || (c.mv && fineSummary(r.num))) ? `<span class="cap">${esc(r.link || fineSummary(r.num))}</span>` : ""}</span></a>`).join("")}</div>`;
@@ -162,7 +181,7 @@ function viewChapter(code, chapter) {
 
 function viewSaved() {
   const rows = saved.filter(inMode).map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
-  return `<h1 class="t">Saved sections</h1><p class="meta">Kept in this browser only. Clearing site data removes them.</p>
+  return `${head("Saved sections")}<p class="meta">Kept in this browser only. Clearing site data removes them.</p>
     ${rows ? `<div class="cards">${rows}</div>` : `<div class="empty"><p>Nothing saved yet. Open a section and press Save.</p></div>`}`;
 }
 
@@ -261,10 +280,13 @@ function easyHindi(sec) {
   }
   return null;
 }
+let offOpen = false; // the reader opened the official Hindi; it stays open while they are on this section
+const getOfficial = () => { const w = readEl.querySelector("details[open] [data-hi-wait]"); if (w) D.load([w.dataset.hiWait + "-hi"]).then(() => { if (w.isConnected) render(); }, () => { w.textContent = "लोड नहीं हो पाया। इंटरनेट देखकर दोबारा खोलें।"; }); };
+readEl.addEventListener("toggle", e => { if (e.target.matches?.(".offhi")) { offOpen = e.target.open; getOfficial(); } }, true);
 function hindiCard(easy, official, open, rows) {
   const e = easy?.s, from = easy?.from;
   return `<div class="simple" lang="hi">
-    ${e ? `<p class="sl">आसान भाषा में। यह कानून का मूल पाठ नहीं है।</p><div class="sb">
+    ${e ? `<p class="sl">${official ? "आसान भाषा में।" : "अंग्रेज़ी कानून से आसान हिंदी में अनुवाद।"} यह कानून का मूल पाठ नहीं है।</p><div class="sb">
       ${from ? `<p class="from">यह <a href="${href.sec(from)}">${esc(CODES[from.code].label)} ${esc(from.num)}</a> के हिसाब से समझाया गया है, जिसने इस धारा की जगह ली। शब्द और सज़ा अलग हो सकते हैं।</p>` : ""}
       <p class="mean">${esc(e.meaning)}</p>
       ${e.example ? `<p class="ex"><b>उदाहरण</b> ${esc(e.example)}</p>` : ""}
@@ -319,7 +341,7 @@ function viewSection(ref) {
   const hiParsed = sec.textHi ? D.parseHindi(sec.textHi) : null;
   const rows = c.mv ? [] : D.classification(sec.code, sec.num);
   const simple = c.mv ? "" : simpleCard(sec, rows, ref.sub);
-  const easy = c.mv ? null : easyHindi(sec), hasHi = !!(easy || hiParsed);
+  const easy = easyHindi(sec), hasHi = !!(easy || sec.hasHi);
   const mode = lang === "simple" ? (simple ? "simple" : "en") : lang === "hi" && hasHi ? "hi" : "en";
   const earlier = c.isNew && c.cp ? D.oldFor(sec.code, sec.num) : [];
   const olds = [...new Set(earlier.map(e => e.num))];
@@ -332,7 +354,7 @@ function viewSection(ref) {
   const chips = parsed.subStarts.length > 5 && mode === "en" ? `<div class="chips subs" role="group" aria-label="Go to sub-section">${parsed.subStarts.map(([s], i) => `<button type="button" class="chip${ref.sub === s ? " on" : ""}" aria-pressed="${ref.sub === s}" data-sub="${esc(s)}">${i === 0 ? esc(sec.num) : ""}(${esc(s)})</button>`).join("")}</div>` : "";
   const textEn = `<div class="text">${glossify(renderText(parsed, lastWords, ref.sub))}</div>`;
   const textHi = hiParsed ? `<div class="text hi" lang="hi">${renderText(hiParsed, lastWords, ref.sub)}</div>` : "";
-  const text = mode === "simple" ? simple : mode === "hi" ? hindiCard(easy, textHi, !!ref.sub, rows) : textEn;
+  const text = mode === "simple" ? simple : mode === "hi" ? hindiCard(easy, sec.hasHi ? textHi || `<p class="meta" lang="hi" data-hi-wait="${sec.code}">लोड हो रहा है…</p>` : "", offOpen || !!ref.sub, rows) : textEn;
   const both = c.isNew && earlier.length
     ? `Section ${numLabel({ num: sec.num, sub: ref.sub })} ${c.label} (earlier Section${olds.length > 1 ? "s" : ""} ${olds.join(", ")} ${CODES[c.cp].label})`
     : f?.kind === "replaced" ? `Section ${sec.num} ${c.label} (now Section${f.targets.length > 1 ? "s" : ""} ${f.targets.map(numLabel).join(", ")} ${CODES[c.cp].label})` : null;
@@ -347,7 +369,7 @@ function viewSection(ref) {
     : [rows.length && (sec.code === "IPC" ? "Punishment, bail and court are from the First Schedule of the CrPC, 1973, cross-checked with the BNSS." : "Punishment, bail and court are from the First Schedule of the BNSS, 2023."),
       olds.length && (earlier.every(e => e.official) ? "Old section numbers are from the official NCRB comparison table." : "≈ Some old section numbers were matched by wording; the rest are from the official NCRB table."),
       f?.kind === "replaced" && f.official && "The new section number is from the official NCRB comparison table."].filter(Boolean).join(" ");
-  return `<div class="sticky"><a class="x" href="#${lastList}" aria-label="Back to the list">←</a><span class="stk mono" id="stk">${esc(refLabel({ code: sec.code, num: sec.num }))}</span><span class="sp"></span>
+  return `<div class="sticky">${back(href.act(sec.code))}<span class="stk mono" id="stk">${esc(refLabel({ code: sec.code, num: sec.num }))}</span><span class="sp"></span>
       <button type="button" class="x" data-act="save" aria-pressed="${on}" aria-label="Save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-3.5L7 20z"/></svg></button>
       <button type="button" class="x" data-act="copy" aria-expanded="false" aria-controls="copymenu" aria-label="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v8.5A1.5 1.5 0 0 0 5 15h.5"/></svg></button>
       ${FIND}
@@ -382,7 +404,7 @@ function viewCompare(old, nw) {
   const changed = d ? d[0].filter(t => t[1]).length + d[1].filter(t => t[1]).length : null;
   const ol = refLabel(old), nl = refLabel(nw);
   readEl.dataset.copyBoth = `Section ${numLabel(nw)} ${CODES[nw.code].label} (earlier Section ${old.num} ${CODES[old.code].label})`;
-  return `<div class="sticky"><a class="x" href="${href.sec(nw)}" aria-label="Back">←</a><span class="stk">Compare</span><span class="sp"></span><button type="button" class="btn" data-copy="both">Copy citations</button>${FIND}</div>
+  return `<div class="sticky">${back(href.sec(nw))}<span class="stk">Compare</span><span class="sp"></span><button type="button" class="btn" data-copy="both">Copy citations</button>${FIND}</div>
     <article class="sec cmp">
       <h1 class="sh" tabindex="-1">${esc(ol)} → ${esc(nl)}</h1>
       <div class="chips">${a.heading.toLowerCase() === b.heading.toLowerCase() ? `<span class="badge ok">Same heading</span>` : ""}${old.num !== nw.num ? `<span class="badge">New number</span>` : ""}${changed != null ? `<span class="badge${changed ? "" : " ok"}">${changed ? `${changed} word${changed === 1 ? "" : "s"} differ${changed === 1 ? "s" : ""}` : "Same wording"}</span>` : ""}</div>
@@ -405,7 +427,7 @@ function setMode(m, go) {
   mode = m; D.setMode(m); store.set("mode", m);
   document.body.classList.toggle("mv", m === "mv");
   qEl.placeholder = m === "mv" ? (phone.matches ? "Search 194D, helmet, शराब" : "Search 194D, helmet, bina licence or शराब") : (phone.matches ? "Search 302, bail, cheating" : "Search 302, CrPC 438, bail or cheating");
-  $("#dsub").textContent = m === "mv" ? "Works offline · Motor Vehicles Act" : "Works offline · 6 criminal law acts";
+  $("#dsub").textContent = m === "mv" ? "Motor Vehicles Act 1988" : "6 criminal law acts";
   for (const b of document.querySelectorAll("[data-mode]")) { b.classList.toggle("on", b.dataset.mode === m); b.setAttribute("aria-pressed", String(b.dataset.mode === m)); }
   if (go) {
     query = ""; qEl.value = ""; filter = null;
@@ -515,7 +537,7 @@ function viewHomeMv() {
 function viewFines() {
   const st = D.mvState(mvSt);
   const rows = D.mvAllFines();
-  return `<a class="back" href="#browse">← Browse</a><h1 class="t">Fine chart</h1>
+  return `${head("Fine chart", "#browse")}
     <p class="meta">Motor Vehicles Act as on 15 August 2026. ${st.status === "verified" ? `Amounts in bold differ in ${esc(st.name)}.` : st.status === "unverified" ? `${esc(st.name)} is not verified: central amounts shown.` : ""}</p>
     ${stateRowBtn()}
     <div class="list">${rows.map(r => { const s = stateRow(r), d = s.kind === "differs";
@@ -525,7 +547,7 @@ function viewFines() {
 
 function viewAboutMv() {
   const src = D.mvSource(), ver = D.mvStates().filter(s => s.status === "verified");
-  return `<h1 class="t">About the source</h1>
+  return `${head("About the source")}
   <div class="about">
     <p>Section text is the Motor Vehicles Act, 1988 (59 of 1988) from the official India Code PDF, as amended up to 15 August 2026, including the Motor Vehicles (Amendment) Act, 2019 and the Jan Vishwas (Amendment of Provisions) Acts of 2023 and 2026. State amendments that India Code prints under a section are shown separately below that section.</p>
     <p>Fine panels are read from the same text: the amount for a first and a repeat offence, any jail term, and whether the licence or the vehicle can be held (sections 19, 206, 207 and the penalty section itself). Checked ${esc(fmtDate(src.checked))}. Section 199B lets the Centre raise fines by up to 10% a year by notification; no such notification is applied here.</p>
@@ -585,13 +607,19 @@ function render() {
   closeDrawer();
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("on", a.getAttribute("href") === "#" + (lv.v === "results" ? "home" : lv.v) || (lv.v === "home" && a.getAttribute("href") === "#home") || ((lv.v === "act" || lv.v === "ch") && a.getAttribute("href") === "#browse"));
   for (const a of document.querySelectorAll("nav a")) a.classList.contains("on") ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  if (reading) {
+  const missing = reading ? need(r) : [];
+  if (missing.length) {
+    readKey = null; readEl.innerHTML = waiting(r); if (phone.matches) scrollTo(0, 0);
+    const h = location.hash, mine = () => location.hash === h;
+    D.load(missing).then(() => { if (mine()) { render(); focusPage(); } }, () => { if (mine()) readEl.innerHTML = waiting(r, true); });
+  } else if (reading) {
     readEl.innerHTML = r.v === "sec" ? viewSection(r.ref) : viewCompare(r.old, r.nw);
     // Save, language and similar buttons redraw the same section: stay where the reader was
     const key = JSON.stringify([r.v, r.ref || [r.old, r.nw]]);
-    if (key !== readKey) { readEl.scrollTop = 0; scrollTo(0, 0); }
-    const fresh = key !== readKey; readKey = key;
-    if (fresh && r.v === "sec" && r.ref.sub) document.getElementById("sub-" + r.ref.sub)?.scrollIntoView({ block: "center" });
+    if (key !== readKey && offOpen !== !!restore?.off) { offOpen = !!restore?.off; readEl.innerHTML = r.v === "sec" ? viewSection(r.ref) : viewCompare(r.old, r.nw); }
+    if (key !== readKey) { const y = restore?.y || 0; phone.matches ? scrollTo(0, y) : readEl.scrollTop = y; }
+    const fresh = key !== readKey, kept = restore != null; readKey = key; restore = null;
+    if (fresh && !kept && r.v === "sec" && r.ref.sub) document.getElementById("sub-" + r.ref.sub)?.scrollIntoView({ block: "center" });
     document.title = (r.v === "sec" ? (r.ref.code === "MVA" ? "MV Act " + numLabel(r.ref) : refLabel(r.ref)) : refLabel(r.old) + " → " + refLabel(r.nw)) + " · Dhara";
   } else {
     readKey = null;
@@ -610,13 +638,22 @@ function say(t) { clearTimeout(say.t); say.t = setTimeout(() => { $("#say").text
 /** After following a link: put focus on the section's heading, or back on the card it was opened from. */
 let from = null;
 function clearQuery() { query = ""; qEl.value = ""; filter = null; showAll = false; try { sessionStorage.setItem("dhara.q", ""); } catch { } }
+const keepPos = () => { if (readKey) readPos.set(at, { y: phone.matches ? scrollY : readEl.scrollTop, off: offOpen }); };
 function navigate() {
+  keepPos();
+  const i = history.state?.i;
+  restore = i != null && i < at ? readPos.get(i) : null;
+  if (i != null) at = i; else { if (!swapping) at++; history.replaceState({ i: at }, ""); }
+  swapping = false;
   const was = from; from = location.hash;
   const v = route().v;
   if (v !== "results" && v !== "sec" && v !== "cmp") clearQuery();
   render();
+  focusPage(was);
+}
+function focusPage(was) {
   if (document.activeElement === qEl) return;
-  const el = document.body.classList.contains("reading") ? $("#read h1") : was && listEl.querySelector(`a[href="${CSS.escape(was)}"]:not(.back)`) || $("#list h1");
+  const el = document.body.classList.contains("reading") ? $("#read h1") : was && listEl.querySelector(`a[href="${CSS.escape(was)}"]:not([data-back])`) || $("#list h1");
   if (!el) return;
   if (!el.matches("a")) el.tabIndex = -1;
   el.focus({ preventScroll: true });
@@ -665,7 +702,7 @@ const sheet = $("#sheet");
 function iosSheet() {
   sheet.innerHTML = `<div class="sh-in"><h2 id="sheetT">Install Dhara on your iPhone</h2>
     <ol><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button (the square with an arrow).</li><li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>
-    <p class="meta">Dhara then opens full screen from its own icon and works offline.</p>
+    <p class="meta">Dhara then opens full screen from its own icon.</p>
     <button class="btn pri" data-close>Done</button></div>`;
   openSheet();
 }
@@ -735,7 +772,7 @@ qEl.addEventListener("input", () => {
   timer = setTimeout(() => {
     query = qEl.value; filter = null; showAll = false; listPos.clear();
     try { sessionStorage.setItem("dhara.q", query); } catch { }
-    if (!document.body.classList.contains("reading")) { history.replaceState(null, "", query ? "#results" : "#home"); from = location.hash; }
+    if (!document.body.classList.contains("reading")) { history.replaceState(history.state, "", query ? "#results" : "#home"); from = location.hash; }
     lastList = query ? "results" : "home";
     render();
   }, 120);
@@ -747,7 +784,7 @@ $("#search").addEventListener("submit", e => {
   if (n && n.code && D.section(n.code, n.num)) location.hash = href.sec(n).slice(1);
   qEl.blur();
 });
-$("#clear").addEventListener("click", () => { qEl.value = ""; query = ""; lastList = "home"; history.replaceState(null, "", "#home"); render(); qEl.focus(); });
+$("#clear").addEventListener("click", () => { qEl.value = ""; query = ""; lastList = "home"; history.replaceState(history.state, "", "#home"); render(); qEl.focus(); });
 
 const press = (all, t) => all.forEach(b => { b.classList.toggle("on", b === t); b.setAttribute("aria-pressed", String(b === t)); });
 function copyMenu(open) {
@@ -759,12 +796,14 @@ document.addEventListener("click", e => {
   if (!e.target.closest("#copymenu,[data-act=copy]")) copyMenu(false);
   const t = e.target.closest("button,a");
   if (!t) return;
+  if (t.dataset.back != null) { e.preventDefault(); goBack(t.getAttribute("href")); return; }
+  if (t.dataset.act === "retry") { render(); return; }
   if (t.classList.contains("install")) { install(); return; }
   if (t.matches("nav a[href='#home'],.brand") && query) { clearQuery(); if (/^#?(home)?$/.test(location.hash)) render(); }
-  if (t.dataset.mode) { closeDrawer(); if (t.dataset.mode !== mode) { if (t.dataset.keepq) { setMode(t.dataset.mode, false); filter = null; lastList = "results"; history.replaceState(null, "", "#results"); render(); } else setMode(t.dataset.mode, true); } else if (/^#(s|act|ch|cmp)-/.test(location.hash)) location.hash = "home"; return; }
+  if (t.dataset.mode) { closeDrawer(); if (t.dataset.mode !== mode) { if (t.dataset.keepq) { setMode(t.dataset.mode, false); filter = null; lastList = "results"; history.replaceState(history.state, "", "#results"); render(); } else setMode(t.dataset.mode, true); } else if (/^#(s|act|ch|cmp)-/.test(location.hash)) location.hash = "home"; return; }
   if (t.dataset.act === "find") {
     // focus inside the tap itself, or iPhone will not open the keyboard
-    history.pushState(null, "", query ? "#results" : "#home"); from = location.hash; render(); qEl.focus(); qEl.select(); return;
+    keepPos(); history.pushState({ i: ++at }, "", query ? "#results" : "#home"); from = location.hash; render(); qEl.focus(); qEl.select(); return;
   }
   if (t.dataset.act === "skip") { const el = document.body.classList.contains("reading") ? $("#read h1") : $("#list h1"); if (el) { el.tabIndex = -1; el.focus(); } return; }
   if (t.dataset.act === "all") { showAll = true; render(); return; }
@@ -777,13 +816,13 @@ document.addEventListener("click", e => {
   }
   if (t.dataset.gl != null) { glossSheet(+t.dataset.gl); return; }
   if (t.dataset.act === "gloss") { glossOn = !glossOn; store.set("gloss", glossOn); render(); return; }
-  if (t.dataset.q != null) { qEl.value = t.dataset.q; query = t.dataset.q; filter = null; lastList = "results"; history.replaceState(null, "", "#results"); render(); return; }
+  if (t.dataset.q != null) { qEl.value = t.dataset.q; query = t.dataset.q; filter = null; lastList = "results"; history.replaceState(history.state, "", "#results"); render(); return; }
   if (t.dataset.f != null) { filter = t.dataset.f || null; render(); return; }
   if (t.dataset.lang) { lang = t.dataset.lang; store.set("lang", lang); render(); return; }
   if (t.dataset.sub) {
     const r = route(); if (r.v !== "sec") return;
     const sub = r.ref.sub === t.dataset.sub ? null : t.dataset.sub;
-    history.replaceState(null, "", href.sec({ ...r.ref, sub })); render(); return;
+    history.replaceState(history.state, "", href.sec({ ...r.ref, sub })); render(); return;
   }
   if (t.dataset.g != null) {
     const box = t.closest(".glance"), rows = JSON.parse(box.dataset.rows), r = rows[+t.dataset.g];
@@ -824,11 +863,7 @@ addEventListener("scroll", followClause, { passive: true });
 // ---------------- start ----------------
 const prog = $("#prog");
 try {
-  await D.open((got, total) => {
-    if (got < 0) { prog.textContent = "Opening…"; return; }
-    prog.textContent = `Loading the acts · ${(got / 1e6).toFixed(1)} of ${(total / 1e6).toFixed(1)} MB`;
-    $("#bar i").style.width = Math.min(100, got / total * 100) + "%";
-  });
+  await D.open((got, total) => { $("#bar i").style.width = Math.min(100, got / total * 100) + "%"; });
   try { query = sessionStorage.getItem("dhara.q") || ""; } catch { }
   if (location.hash !== "#results" && route().v !== "sec" && route().v !== "cmp") query = "";
   qEl.value = query;
@@ -838,7 +873,7 @@ try {
   render();
   setTimeout(() => { D.searchIn("mv", "helmet", 3); D.searchIn("crim", "bail", 10); }, 200); // warm up, so the first letter typed is quick too
 } catch (err) {
-  prog.textContent = "Could not open the acts: " + err.message;
+  prog.textContent = "Dhara could not load (" + err.message + "). Check your internet connection and open the page again.";
 }
-// offline support on real hosting; refused inside sandboxed viewers, which is fine
+// keeps opened parts in the browser so they are not downloaded twice; refused inside sandboxed viewers, which is fine
 try { if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => { }); } catch { }

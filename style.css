@@ -211,7 +211,7 @@ body.drawer #drawer{transform:none}
   .hero::before{content:"";display:block;width:64px;height:64px;margin:0 auto 16px;border-radius:50%;background:var(--inv) url(icon.svg) center/100% no-repeat}
   .hero h1{font-size:24px}.hero .chips{justify-content:center}
 }
-@media(min-width:980px){.sticky a.x{display:none}#dock{display:none}}
+@media(min-width:980px){#dock{display:none}}
 @media(max-width:420px){.cl,.il{padding-left:38px}.it{padding-left:60px}.it .n{left:22px}.facts{grid-template-columns:1fr 1fr}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
@@ -414,3 +414,9 @@ button.n:hover,button.n[aria-pressed=true]{color:var(--ink);text-decoration:unde
 .offhi{margin-top:20px}.offhi summary{list-style:none;cursor:pointer;font-family:var(--deva)}.offhi summary::-webkit-details-marker{display:none}
 .offhi summary::after{content:"";width:7px;height:7px;margin:-3px 0 0 10px;border:solid var(--ink2);border-width:0 2px 2px 0;transform:rotate(45deg)}.offhi[open] summary::after{transform:rotate(-135deg);margin-top:4px}
 .glance .chips{margin-bottom:12px}.text{overflow-wrap:anywhere}
+/* one back button, the same on every inner page */
+.hd{display:flex;align-items:flex-start;gap:4px;margin-left:-11px}.hd h1.t{margin-block:0;padding-top:7px}
+.hd .x{flex:none;width:44px;height:44px;border-radius:50%;display:grid;place-items:center}
+.hd .x svg{width:22px;height:22px;fill:none;stroke:var(--ink);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+@media(hover:hover){.hd .x:hover{background:var(--sf2)}}
+@media(min-width:980px){body.reading #list .hd .x{display:none}body.reading #list .hd{margin-left:0}}

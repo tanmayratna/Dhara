@@ -1,7 +1,7 @@
 // Data layer: a port of the Android app's LawDb.kt and Models.kt.
-// Loads data/laws.bin (gzip + AES-GCM, see tools/web_pack.mjs), keeps the encrypted file in
-// IndexedDB so later visits skip the download, and opens it with sql.js.
-import { DB_VERSION, K, M } from "./k.js";
+// The data comes in parts (gzip + AES-GCM, see tools/web_split.py): headings, links and punishments first,
+// an act's text when one of its sections is opened, and the full-text index on the first word search.
+import { FILES, K, M } from "./k.js?v=12";
 
 export const CODES = {
   BNS: { label: "BNS", title: "Bharatiya Nyaya Sanhita, 2023", actNo: "Act No. 45 of 2023", isNew: true, family: "Offences", short: "BNS 2023", cp: "IPC", since: "In force from 1 July 2024" },
@@ -36,44 +36,18 @@ export const numLabel = r => r.num + (r.sub ? `(${r.sub})` : "");
 
 // ---------------- loading ----------------
 
-function idb() {
-  return new Promise((ok, bad) => {
-    const r = indexedDB.open("dhara", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("files");
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => bad(r.error);
-  });
-}
-async function cacheGet(key) {
-  try {
-    const d = await idb();
-    return await new Promise(ok => { const q = d.transaction("files").objectStore("files").get(key); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); });
-  } catch { return null; }
-}
-async function cachePut(key, val) {
-  try {
-    const d = await idb();
-    const t = d.transaction("files", "readwrite");
-    t.objectStore("files").clear();
-    t.objectStore("files").put(val, key);
-  } catch { /* private mode or blocked: fine, we download next time */ }
-}
-
-async function download(onProgress) {
-  const res = await fetch("data/laws.bin");
-  if (!res.ok) throw new Error("Could not load the acts (" + res.status + ")");
-  const total = +res.headers.get("Content-Length") || 2_272_429;
-  const reader = res.body.getReader();
-  const parts = []; let got = 0;
+async function download(name, onProgress) {
+  const [file, total] = FILES[name];
+  const res = await fetch("data/" + file);
+  if (!res.ok) throw new Error("the server answered " + res.status);
+  const reader = res.body.getReader(), buf = []; let got = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    parts.push(value); got += value.length;
+    buf.push(value); got += value.length;
     onProgress?.(got, total);
   }
-  const buf = new Uint8Array(got); let o = 0;
-  for (const p of parts) { buf.set(p, o); o += p.length; }
-  return buf.buffer;
+  return new Blob(buf).arrayBuffer();
 }
 
 async function decrypt(buf) {
@@ -84,21 +58,65 @@ async function decrypt(buf) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-let db = null;
+let SQL = null, db = null;
+const finders = {};          // find, find-hi: full-text indexes, kept as separate databases
+const parts = new Map();     // part name -> promise
+const ready = new Set();
+export const has = name => ready.has(name);
 export async function open(onProgress) {
-  const SQL = await initSqlJs({ locateFile: f => "vendor/" + f });
-  let buf = await cacheGet(DB_VERSION);
-  if (!buf) {
-    buf = await download(onProgress);
-    cachePut(DB_VERSION, buf);
-  }
-  onProgress?.(-1);
+  const [sql, buf] = await Promise.all([initSqlJs({ locateFile: f => "vendor/" + f }), download("core", onProgress)]);
+  SQL = sql;
   db = new SQL.Database(await decrypt(buf));
+  ready.add("core");
   index();
+  tidy();
+}
+/** Load parts by name ("BNS", "BNS-hi", "find"); a failed one can be tried again. */
+export const load = names => Promise.all(names.filter(n => FILES[n]).map(n => {
+  if (!parts.has(n)) parts.set(n, fetchPart(n).catch(e => { parts.delete(n); throw e; }));
+  return parts.get(n);
+}));
+async function fetchPart(name) {
+  const part = new SQL.Database(await decrypt(await download(name)));
+  if (name.startsWith("find")) {
+    finders[name] = part;
+    for (const c in CODES) if (ready.has(c)) feed(part, c);
+  } else {
+    const rows = (sql) => part.exec(sql)[0]?.values || [];
+    const put = (sql, rs) => { const st = db.prepare(sql); for (const r of rs) st.run(r); st.free(); };
+    db.run("BEGIN");
+    if (name.endsWith("-hi")) put("UPDATE sections SET text_hi=?2 WHERE id=?1", rows("SELECT id,text_hi FROM t"));
+    else {
+      put("UPDATE sections SET text=?2 WHERE id=?1", rows("SELECT id,text FROM t"));
+      put("INSERT OR IGNORE INTO simple VALUES(?,?,?,?,?,?)", rows("SELECT * FROM simple"));
+      put("INSERT OR IGNORE INTO simple_hi VALUES(?,?,?,?,?,?,?)", rows("SELECT * FROM simple_hi"));
+    }
+    db.run("COMMIT");
+    part.close();
+    for (const f of Object.values(finders)) feed(f, name.replace("-hi", ""));
+  }
+  ready.add(name);
+}
+/** Give a full-text index the text of an act that is already here, so it can cut excerpts from it. */
+function feed(f, code) {
+  const hi = f === finders["find-hi"], cols = "id,num,heading,chapter_title,text,tags,heading_hi" + (hi ? ",text_hi" : "");
+  f.run("BEGIN");
+  const st = f.prepare(`INSERT OR REPLACE INTO sections(${cols}) VALUES(${cols.replace(/\w+/g, "?")})`);
+  for (const r of q(`SELECT ${cols} FROM sections WHERE code=?`, [code])) st.run(r);
+  st.free();
+  f.run("COMMIT");
+}
+/** Remove what earlier versions stored: the old single file, and parts that have since changed. */
+async function tidy() {
+  try {
+    indexedDB.deleteDatabase("dhara");
+    const now = new Set(Object.values(FILES).map(f => f[0])), c = await caches.open("dhara-data");
+    for (const r of await c.keys()) if (!now.has(r.url.split("/").pop())) c.delete(r);
+  } catch { /* storage is blocked: nothing to tidy */ }
 }
 
-function q(sql, params = []) {
-  const st = db.prepare(sql);
+function q(sql, params = [], from = db) {
+  const st = from.prepare(sql);
   st.bind(params);
   const out = [];
   while (st.step()) out.push(st.get());
@@ -114,9 +132,9 @@ export function chapterCase(s) {
 }
 
 export function section(code, num) {
-  const r = q("SELECT code,num,heading,chapter,chapter_title,text,repealed,heading_hi,chapter_title_hi,text_hi FROM sections WHERE code=? AND num=?", [code, String(num).toUpperCase()])[0];
+  const r = q("SELECT code,num,heading,chapter,chapter_title,text,repealed,heading_hi,chapter_title_hi,text_hi,has_hi FROM sections WHERE code=? AND num=?", [code, String(num).toUpperCase()])[0];
   if (!r) return null;
-  return { code: r[0], num: r[1], heading: r[2], chapter: r[3], chapterTitle: chapterCase(r[4]), text: r[5], repealed: r[6] === 1, headingHi: r[7], chapterTitleHi: r[8], textHi: r[9] };
+  return { code: r[0], num: r[1], heading: r[2], chapter: r[3], chapterTitle: chapterCase(r[4]), text: r[5] || "", repealed: r[6] === 1, headingHi: r[7], chapterTitleHi: r[8], textHi: r[9], hasHi: r[10] === 1 };
 }
 
 export const sectionCount = code => q("SELECT count(*) FROM sections WHERE code=?", [code])[0][0];
@@ -317,12 +335,23 @@ function index() {
   }
   return idx;
 }
+/** The index a search needs: official Hindi is only in the larger one. */
+export const finderFor = s => /[\u0900-\u097F]/.test(s) ? "find-hi" : "find";
 let lastMatch = { m: null, ids: [] }; // shared by the two modes' searches for the same words
-function matchIds(match) {
-  if (lastMatch.m !== match) {
+function matchIds(match, words) {
+  const f = finders[finderFor(match)] || finders["find-hi"];
+  if (!f) { // not here yet: headings, chapter names and search words answer straight away
+    const ids = [];
+    for (const r of index().values()) {
+      const ws = r.all || (r.all = (r.h + " " + r.num + " " + r.chapterTitle + " " + r.rawTags + " " + r.hh.join(" ")).toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu));
+      if (words.every(w => ws.some(x => x.startsWith(w)))) ids.push(r.id);
+    }
+    return ids;
+  }
+  if (lastMatch.m !== match || lastMatch.f !== f) {
     let ids = [];
-    try { ids = q("SELECT rowid FROM sections_fts WHERE sections_fts MATCH ?", [match]).map(r => r[0]); } catch { }
-    lastMatch = { m: match, ids };
+    try { ids = q("SELECT rowid FROM sections_fts WHERE sections_fts MATCH ?", [match], f).map(r => r[0]); } catch { }
+    lastMatch = { m: match, f, ids };
   }
   return lastMatch.ids;
 }
@@ -334,7 +363,7 @@ function wordSearch(s, limit) {
   const ql = s.toLowerCase(), joined = words.join(" "), res = words.map(w => new RegExp("\\b" + escRe(w)));
   const all = index(), byCode = {};
   for (const code of ORDER) byCode[code] = [];
-  for (const id of matchIds(match)) {
+  for (const id of matchIds(match, words)) {
     const r = all.get(id);
     if (!r || !byCode[r.code]) continue;
     let score = 0;
@@ -355,20 +384,22 @@ function wordSearch(s, limit) {
   const fams = [...NEW_CODES].sort((a, b) => Math.max(best(b), best(CODES[b].cp)) - Math.max(best(a), best(CODES[a].cp)));
   const shown = fams.flatMap(c => [c, CODES[c].cp]).filter(c => c && byCode[c].length)
     .map(code => ({ code, total: Math.min(60, byCode[code].length), top: byCode[code].slice(0, Math.min(60, limit)) }));
-  const snips = snippets(match, shown.flatMap(g => g.top.map(x => x.r.id)));
+  const snips = snippets(match, shown.filter(g => ready.has(g.code)).flatMap(g => g.top.map(x => x.r.id)));
   const groups = shown.map(g => ({ code: g.code, title: groupTitle(g.code), total: g.total, rows: withLinks(g.top.map(({ r, tagHit }) => {
     let snippet = (snips.get(r.id) || "").replace(/\s+/g, " ").trim();
     if (!snippet.includes("\u0001") && tagHit) snippet = "Search word: \u0001" + tagHit + "\u0002";
     // MV snippets that came from the search-word list read as a jumble: show the one word that matched
     else if (r.code === "MVA" && tagHit && r.rawTags.includes(snippet.replace(/[\u0001\u0002…]/g, "").trim().slice(0, 24))) snippet = "Search word: \u0001" + tagHit + "\u0002";
+    if (!snippet) snippet = "Found in the section text";
     return { code: r.code, num: r.num, heading: r.heading, chapter: r.chapter, chapterTitle: chapterCase(r.chapterTitle), snippet };
   })) }));
-  return { query: s, groups, isNumber: false, words };
+  return { query: s, groups, isNumber: false, words, partial: !ready.has(finderFor(match)) && !ready.has("find-hi") };
 }
 /** Matching text for just the rows on screen (this is the slow part of a search). */
 function snippets(match, ids) {
-  if (!ids.length) return new Map();
-  return new Map(q(`SELECT rowid, snippet(sections_fts, char(1), char(2), '…', -1, 14) FROM sections_fts WHERE sections_fts MATCH ? AND +rowid IN (${ids.join(",")})`, [match]));
+  const f = finders[finderFor(match)] || finders["find-hi"];
+  if (!ids.length || !f) return new Map();
+  return new Map(q(`SELECT rowid, snippet(sections_fts, char(1), char(2), '…', -1, 14) FROM sections_fts WHERE sections_fts MATCH ? AND +rowid IN (${ids.join(",")})`, [match], f));
 }
 
 // ---------------- section text ----------------

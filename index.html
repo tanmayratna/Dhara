@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Dhara</title>
 <meta name="claude:search" content="Dhara is a bare-act reader for Indian criminal law: search and read the BNS, BNSS and BSA alongside the IPC, CrPC and Indian Evidence Act they replaced. Type a section number or an everyday word to find sections, see old-to-new section links, punishment and bail panels, and compare old and new text side by side. Clean black-and-white reading layout with coloured act tags, like a legal research tool or bare act app.">
-<meta name="description" content="Search and read BNS, BNSS, BSA, IPC, CrPC and the Evidence Act, and the Motor Vehicles Act with fines by state. Old sections show their new numbers. Works offline after the first visit.">
+<meta name="description" content="Search and read BNS, BNSS, BSA, IPC, CrPC and the Evidence Act, and the Motor Vehicles Act with fines by state. Old sections show their new numbers.">
 <meta name="theme-color" content="#ffffff">
 <script>/* light by default; dark only when chosen */try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("dhara.theme"))==="dark"?"dark":"light"}catch(e){document.documentElement.dataset.theme="light"}</script>
 <link rel="manifest" href="manifest.webmanifest">
@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&family=Noto+Sans+Devanagari:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body class="loading">
 <button type="button" class="skip" data-act="skip">Skip to content</button>
@@ -43,7 +43,7 @@
 </header>
 <div id="scrim" hidden></div>
 <div id="drawer" role="dialog" aria-modal="true" aria-label="Menu" tabindex="-1" hidden>
-  <div class="dh"><img src="icon.svg" alt="" width="44" height="44"><div><b>Dhara</b><span><i class="live"></i><span id="dsub">Works offline · 6 criminal law acts</span></span></div></div>
+  <div class="dh"><img src="icon.svg" alt="" width="44" height="44"><div><b>Dhara</b><span><i class="live"></i><span id="dsub">6 criminal law acts</span></span></div></div>
   <p class="dk">Acts</p>
   <button type="button" class="dl dm" data-mode="crim" aria-pressed="true"><span class="tile t-BNS">BNS</span><span>Criminal law<span>BNS, BNSS, BSA with IPC, CrPC, Evidence Act</span></span></button>
   <button type="button" class="dl dm" data-mode="mv" aria-pressed="false"><span class="tile t-MVA">MV</span><span>Motor Vehicles<span>MV Act 1988 · fines by state</span></span></button>
@@ -60,10 +60,9 @@
 <main>
   <div id="list" class="pane" tabindex="0" role="region" aria-label="Sections">
     <div class="boot">
-      <h1>Six criminal law acts, searchable on any device</h1>
-      <p id="prog">Loading the acts…</p>
+      <h1>Indian criminal law and the Motor Vehicles Act</h1>
+      <p id="prog">Loading…</p>
       <div id="bar"><i></i></div>
-      <p class="cap">About 2 MB the first time. After that it opens from this browser.</p>
     </div>
   </div>
   <div id="read" class="pane" role="region" aria-label="Reader"></div>
@@ -72,6 +71,6 @@
 <p id="say" class="vh" role="status"></p>
 <div id="toast" role="status" hidden></div>
 <script src="vendor/sql-wasm.js"></script>
-<script type="module" src="js/app.js?v=11"></script>
+<script type="module" src="js/app.js?v=12"></script>
 </body>
 </html>

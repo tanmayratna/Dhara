@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Dhara · criminal law acts",
   "short_name": "Dhara",
-  "description": "BNS, BNSS, BSA, IPC, CrPC and the Evidence Act, searchable offline.",
+  "description": "BNS, BNSS, BSA, IPC, CrPC and the Evidence Act.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
