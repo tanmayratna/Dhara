@@ -1,7 +1,7 @@
 // Offline support when the site is on its own hosting (GitHub Pages, Cloudflare Pages, Netlify).
 // Caches the app shell and fonts; data/laws.bin is also kept in IndexedDB by js/db.js.
 // Bump CACHE when files change.
-const CACHE = "dhara-v4";
+const CACHE = "dhara-v5";
 const SHELL = ["./", "index.html", "style.css", "icon.svg", "icons/icon-192.png", "icons/icon-512.png", "manifest.webmanifest", "js/app.js", "js/db.js", "js/reader.js", "js/k.js",
   "vendor/sql-wasm.js", "vendor/sql-wasm.wasm", "data/laws.bin"];
 

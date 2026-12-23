@@ -216,6 +216,9 @@ body.drawer #drawer{transform:none}
   body:not(.empty-q) .short,#search:focus-within .short{display:none!important}
   body:not(.tab-search) #search{display:none}
   body.tab-search #list{padding-bottom:200px}
+  /* keyboard open: no home-bar gap, nothing extra above the box */
+  body.kb #search{padding-bottom:8px}
+  body.kb .short{display:none!important}
   .hero{text-align:center;padding:24px 4px 4px}
   .hero::before{content:"";display:block;width:64px;height:64px;margin:0 auto 16px;border-radius:50%;background:var(--inv) url(icon.svg) center/100% no-repeat}
   .hero h1{font-size:24px}.hero .chips{justify-content:center}

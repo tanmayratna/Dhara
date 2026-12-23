@@ -333,6 +333,24 @@ async function install() {
 }
 sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closest("[data-close]")) { sheet.hidden = true; scrim.hidden = drawer.hidden; } });
 
+// ---------------- keep the bottom search box above the on-screen keyboard ----------------
+// Android: the viewport meta asks Chrome to shrink the page for the keyboard (interactive-widget).
+// iPhone: Safari never does that, so lift the box by the height the keyboard covers.
+{
+  const vv = window.visualViewport, box = $("#search"), phone = matchMedia("(max-width: 979px)");
+  const dock = () => {
+    if (!vv || !phone.matches) { box.style.transform = ""; return; }
+    const covered = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+    box.style.transform = covered > 1 ? `translateY(${-covered}px)` : "";
+    document.body.classList.toggle("kb", covered > 80);
+  };
+  vv?.addEventListener("resize", dock);
+  vv?.addEventListener("scroll", dock);
+  phone.addEventListener?.("change", dock);
+  qEl.addEventListener("focus", () => setTimeout(dock, 300));
+  qEl.addEventListener("blur", () => setTimeout(dock, 300));
+}
+
 // ---------------- events ----------------
 let timer;
 qEl.addEventListener("input", () => {
