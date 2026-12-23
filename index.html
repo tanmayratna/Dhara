@@ -10,6 +10,11 @@
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Dhara">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&family=Noto+Sans+Devanagari:wght@400;500;600&display=swap">
@@ -17,14 +22,26 @@
 </head>
 <body class="loading">
 <header>
-  <a class="brand" href="#home" aria-label="Dhara home"><img src="icon.svg" alt="" width="34" height="34"><span>Dhara</span></a>
+  <button type="button" id="menu" class="ib m" aria-label="Open menu" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14M5 15h14"/></svg></button>
+  <a class="brand d" href="#home" aria-label="Dhara home"><img src="icon.svg" alt="" width="34" height="34"><span>Dhara</span></a>
   <form id="search" role="search" autocomplete="off">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
     <input id="q" type="search" placeholder="Search 302, CrPC 438, bail or cheating" aria-label="Search sections" enterkeyhint="search" spellcheck="false" autocapitalize="off">
     <button type="button" id="clear" aria-label="Clear search">×</button>
   </form>
-  <nav><a href="#home">Search</a><a href="#browse">Browse</a><a href="#saved">Saved</a></nav>
+  <nav><a href="#home">Search</a><a href="#browse">Browse</a><a href="#saved" class="d">Saved</a></nav>
+  <a id="savedBtn" class="ib m" href="#saved" aria-label="Saved sections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-3.5L7 20z"/></svg></a>
 </header>
+<div id="scrim" hidden></div>
+<aside id="drawer" aria-label="Menu" hidden>
+  <div class="dh"><img src="icon.svg" alt="" width="44" height="44"><div><b>Dhara</b><span><i class="live"></i>Works offline · 6 criminal law acts</span></div></div>
+  <a href="#saved" class="dl">Saved sections<span id="savedCount"></span></a>
+  <a href="#recent" class="dl">Recently viewed</a>
+  <a href="#browse" class="dl">Browse the acts</a>
+  <button type="button" class="dl install" hidden>Install app<span>Opens full screen from your home screen</span></button>
+  <a href="#about" class="dl">About the source</a>
+</aside>
+<div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetT" hidden></div>
 <main>
   <div id="list" class="pane">
     <div class="boot">

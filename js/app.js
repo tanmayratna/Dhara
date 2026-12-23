@@ -42,7 +42,7 @@ function route(h = location.hash.slice(1)) {
   if ((m = /^cmp-([a-z]+)-(\w+?)-([a-z]+)-(\w+?)(?:-(\d+))?$/.exec(h))) return { v: "cmp", old: { code: m[1].toUpperCase(), num: m[2].toUpperCase() }, nw: { code: m[3].toUpperCase(), num: m[4].toUpperCase(), sub: m[5] || null } };
   if ((m = /^act-([a-z]+)$/.exec(h)) && CODES[m[1].toUpperCase()]) return { v: "act", code: m[1].toUpperCase() };
   if ((m = /^ch-([a-z]+)-([a-z]+)$/.exec(h)) && CODES[m[1].toUpperCase()]) return { v: "ch", code: m[1].toUpperCase(), ch: m[2].toUpperCase() };
-  if (h === "browse" || h === "saved" || h === "results") return { v: h };
+  if (["browse", "saved", "results", "recent", "about"].includes(h)) return { v: h };
   return { v: "home" };
 }
 
@@ -70,6 +70,7 @@ function viewHome() {
       <h1>Six criminal law acts, searchable on any device</h1>
       <p>BNS, BNSS and BSA with the IPC, CrPC and Evidence Act they replaced. Type a number like 302 or CrPC 438, or a word like cheating, bail or FIR. Old sections show their new number.</p>
       <div class="chips">${["302", "CrPC 438", "bail", "65B evidence", "dhokha", "हत्या"].map(t => `<button class="chip" data-q="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+      ${canInstall() ? `<button class="btn pri install inl">Install Dhara as an app</button>` : ""}
     </div>
     ${rec ? `<h2 class="lbl">Recent</h2><div class="cards">${rec}</div>` : ""}
     <h2 class="lbl">Browse the acts</h2>${actTiles()}`;
@@ -95,6 +96,24 @@ function viewResults() {
 }
 
 function viewBrowse() { return `<h1 class="t">Browse</h1>${actTiles()}`; }
+
+function viewRecent() {
+  const rows = recent.map(r => { const s = D.section(r.code, r.num); return s ? card({ ...s, link: D.linkLabel(s.code, s.num) }) : ""; }).join("");
+  return `<h1 class="t">Recently viewed</h1><p class="meta">The last 30 sections you opened, in this browser.</p>
+    ${rows ? `<div class="cards">${rows}</div>` : `<div class="empty"><p>Nothing yet. Sections you open show up here.</p></div>`}`;
+}
+
+function viewAbout() {
+  return `<h1 class="t">About the source</h1>
+  <div class="about">
+    <p>Section text is taken from the official PDFs on India Code of the Bharatiya Nyaya Sanhita, 2023, the Bharatiya Nagarik Suraksha Sanhita, 2023 and the Bharatiya Sakshya Adhiniyam, 2023, and of the Indian Penal Code, 1860, the Code of Criminal Procedure, 1973 and the Indian Evidence Act, 1872 as they stood when replaced. State amendments are left out.</p>
+    <p>Old-to-new section links (IPC to BNS, CrPC to BNSS, Evidence Act to BSA) come from NCRB's official comparison tables. Where the IPC table has no row, a link found by comparing the wording is used and marked "Matched by wording".</p>
+    <p>Hindi text: BNS from the official Hindi PDF on India Code; IPC from a Hindi edition on a government (S3WaaS) site. Both were read by text recognition, so check against the gazette before quoting. BNSS, CrPC, BSA and the Evidence Act are in English only for now.</p>
+    <p>Punishment, bail and court panels come from the First Schedule of the BNSS, 2023 for BNS sections, and from the First Schedule of the CrPC, 1973 for IPC sections. An IPC panel is shown only where it agrees with the BNSS entry for the linked BNS section, so some IPC sections have none.</p>
+    <p><b>Not legal advice.</b> This site helps you find and read bare-act text. It may contain errors from converting the PDFs. Always check the section against the official text before relying on it in court.</p>
+    <p class="meta">Saved sections and recent views stay in this browser only.</p>
+  </div>`;
+}
 
 function viewAct(code) {
   const c = CODES[code], chs = D.chapters(code);
@@ -243,7 +262,11 @@ function render() {
   document.body.classList.toggle("reading", reading);
   const lv = reading ? routeOf(lastList) : r;
   listEl.innerHTML = lv.v === "act" ? viewAct(lv.code) : lv.v === "ch" ? viewChapter(lv.code, lv.ch) : lv.v === "browse" ? viewBrowse()
-    : lv.v === "saved" ? viewSaved() : (lv.v === "results" || query) ? viewResults() : viewHome();
+    : lv.v === "saved" ? viewSaved() : lv.v === "recent" ? viewRecent() : lv.v === "about" ? viewAbout()
+    : (lv.v === "results" || query) ? viewResults() : viewHome();
+  document.body.classList.toggle("tab-search", !reading && (lv.v === "home" || lv.v === "results"));
+  document.body.classList.toggle("empty-q", !query);
+  closeDrawer();
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("on", a.getAttribute("href") === "#" + (lv.v === "results" ? "home" : lv.v) || (lv.v === "home" && a.getAttribute("href") === "#home") || ((lv.v === "act" || lv.v === "ch") && a.getAttribute("href") === "#browse"));
   if (reading) {
     readEl.innerHTML = r.v === "sec" ? viewSection(r.ref) : viewCompare(r.old, r.nw);
@@ -265,6 +288,50 @@ async function copy(text, done) {
   try { await navigator.clipboard.writeText(text); toast(done || "Copied"); }
   catch { toast("Copy was blocked by the browser"); }
 }
+
+// ---------------- drawer ----------------
+const drawer = $("#drawer"), scrim = $("#scrim");
+function openDrawer() {
+  $("#savedCount").textContent = saved.length ? String(saved.length) : "";
+  drawer.hidden = scrim.hidden = false;
+  requestAnimationFrame(() => document.body.classList.add("drawer"));
+  $("#menu").setAttribute("aria-expanded", "true");
+}
+function closeDrawer() {
+  if (drawer.hidden) return;
+  document.body.classList.remove("drawer");
+  $("#menu").setAttribute("aria-expanded", "false");
+  setTimeout(() => { drawer.hidden = scrim.hidden = true; }, 200);
+}
+$("#menu").addEventListener("click", openDrawer);
+scrim.addEventListener("click", closeDrawer);
+
+// ---------------- install as an app ----------------
+let installEvt = null;
+const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function canInstall() { return !standalone() && (installEvt != null || isIOS()); }
+function showInstall() { for (const b of document.querySelectorAll(".install")) b.hidden = !canInstall(); }
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; showInstall(); if (!document.body.classList.contains("loading")) render(); });
+addEventListener("appinstalled", () => { installEvt = null; showInstall(); toast("Dhara is on your home screen"); render(); });
+const sheet = $("#sheet");
+function iosSheet() {
+  sheet.innerHTML = `<div class="sh-in"><h2 id="sheetT">Install Dhara on your iPhone</h2>
+    <ol><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button (the square with an arrow).</li><li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>
+    <p class="meta">Dhara then opens full screen from its own icon and works offline.</p>
+    <button class="btn pri" data-close>Done</button></div>`;
+  sheet.hidden = scrim.hidden = false;
+}
+async function install() {
+  closeDrawer();
+  if (installEvt) {
+    installEvt.prompt();
+    const { outcome } = await installEvt.userChoice;
+    if (outcome === "accepted") installEvt = null;
+    showInstall(); render();
+  } else if (isIOS()) iosSheet();
+}
+sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closest("[data-close]")) { sheet.hidden = true; scrim.hidden = drawer.hidden; } });
 
 // ---------------- events ----------------
 let timer;
@@ -291,6 +358,7 @@ $("#clear").addEventListener("click", () => { qEl.value = ""; query = ""; lastLi
 document.addEventListener("click", e => {
   const t = e.target.closest("button,a");
   if (!t) return;
+  if (t.classList.contains("install")) { install(); return; }
   if (t.dataset.q != null) { qEl.value = t.dataset.q; query = t.dataset.q; filter = null; lastList = "results"; history.replaceState(null, "", "#results"); render(); return; }
   if (t.dataset.f != null) { filter = t.dataset.f || null; render(); return; }
   if (t.dataset.lang) { lang = t.dataset.lang; store.set("lang", lang); render(); return; }
@@ -317,7 +385,7 @@ document.addEventListener("click", e => {
 addEventListener("hashchange", render);
 addEventListener("keydown", e => {
   if (e.key === "/" && document.activeElement !== qEl) { e.preventDefault(); qEl.focus(); qEl.select(); }
-  if (e.key === "Escape") { const m = $("#copymenu"); if (m && !m.hidden) m.hidden = true; }
+  if (e.key === "Escape") { const m = $("#copymenu"); if (m && !m.hidden) m.hidden = true; closeDrawer(); sheet.hidden = true; }
 });
 const followClause = () => {
   // sticky pill follows the clause being read
@@ -345,6 +413,7 @@ try {
   try { query = sessionStorage.getItem("dhara.q") || ""; } catch { }
   qEl.value = query;
   document.body.classList.remove("loading");
+  showInstall();
   render();
 } catch (err) {
   prog.textContent = "Could not open the acts: " + err.message;
